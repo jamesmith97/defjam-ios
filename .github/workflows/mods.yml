@@ -1,0 +1,19 @@
+# The mods the launcher downloads are still there, and are the files it expects. Nothing of them is kept.
+name: Mods
+on:
+  push:
+    branches: [main]
+    paths: ['overlay/src/ios/mod_list.h', 'overlay/src/ios/pack_zip.*', 'tests/mods_online.c', '.github/workflows/mods.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir "$RUNNER_TEMP/m"
+          cc -Wall -Wextra -O1 -Ioverlay/src tests/mods_online.c overlay/src/ios/pack_zip.c -lz -o "$RUNNER_TEMP/t"
+          "$RUNNER_TEMP/t" "$RUNNER_TEMP/m"

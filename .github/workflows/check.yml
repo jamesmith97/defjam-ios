@@ -29,7 +29,7 @@ jobs:
       - name: Plain C parts
         run: |
           cd "$RUNNER_TEMP/src"; mkdir "$RUNNER_TEMP/c"
-          clang -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -Isrc tests/ios/test_ios.c src/ios/touch_layout.c src/ios/xiso.c -o "$RUNNER_TEMP/c/t"
+          clang -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -Isrc tests/ios/test_ios.c src/ios/touch_layout.c src/ios/xiso.c src/ios/pack_zip.c -lz -o "$RUNNER_TEMP/c/t"
           "$RUNNER_TEMP/c/t" "$RUNNER_TEMP/c"
       - name: Simulator
         run: bash tests/simulator.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/shots"

@@ -1,11 +1,13 @@
 /*
  * preview.m -- the launcher and the touch pad in a plain app, to look at on a simulator.
- * No SDL and no game code. Launched with "pad" it shows the pad over a gradient, with "support" the QR page; otherwise the
+ * No SDL and no game code. Launched with "pad" it shows the pad over a gradient, with "support" the QR page,
+ * with "mods" the mods page, which first installs Documents/test-mod.zip if it is there; otherwise the
  * launcher runs as in the game, on whatever is in Documents.
  */
 #import <UIKit/UIKit.h>
 #include "ios/ios_bridge.h"
 #include "recomp_settings.h"
+#import "ios/mods_page.h"
 #import "ios/support_sheet.h"
 
 /* The settings the launcher offers, as src/hooks/pc_settings_catalog.c lists them. */
@@ -15,6 +17,10 @@ static RecompSetting s_table[] = {
     { "display", "aspect", RECOMP_SETTING_ENUM, 2, 0, 0, k_aspect },
     { "display", "render_scale", RECOMP_SETTING_INT, 2, 1, 4 },
     { "display", "msaa", RECOMP_SETTING_ENUM, 0, 0, 0, k_msaa },
+    { "textures", "enabled", RECOMP_SETTING_BOOL },
+    { "textures", "packs", RECOMP_SETTING_STRING, .def_text = "faithful-hd" },
+    { "textures", "cache_mb", RECOMP_SETTING_INT, 2048, 32, 4096 },
+    { "language", "pack", RECOMP_SETTING_STRING },
 };
 static char s_path[1024];
 
@@ -67,6 +73,18 @@ void ios_bridge_pad(const TouchReport *r)
         self.window = [[UIWindow alloc] initWithWindowScene:scene];
         self.window.rootViewController = [DJSupport new];
         [self.window makeKeyAndVisible];
+        return;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"mods"]) {
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *zip = [docs stringByAppendingPathComponent:@"test-mod.zip"];
+        DJMods *mods = [DJMods new];
+        pc_settings_open([docs stringByAppendingPathComponent:@"settings.ini"].fileSystemRepresentation);
+        self.window = [[UIWindow alloc] initWithWindowScene:scene];
+        self.window.rootViewController = mods;
+        [self.window makeKeyAndVisible];
+        if ([NSFileManager.defaultManager fileExistsAtPath:zip])
+            [mods installFile:[NSURL fileURLWithPath:zip]];
         return;
     }
     ios_setup_run();

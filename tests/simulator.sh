@@ -39,9 +39,9 @@ hash=$(printf XBEH-test | shasum -a 256 | cut -d' ' -f1)
 set=$tk/src/settings
 xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_settings.c" -o "$work/settings.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet}.m "$src"/src/ios/{touch_layout,xiso}.c "$work/settings.o" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet,mods_page}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/settings.o" \
   -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers \
-  -framework QuartzCore -framework CoreGraphics -o "$app/Preview" || exit 1
+  -framework QuartzCore -framework CoreGraphics -lz -o "$app/Preview" || exit 1
 codesign -s - "$app"
 id=io.github.defjamffny.ios
 xcrun simctl install "$dev" "$app"
@@ -52,6 +52,15 @@ start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
 start support; shot support 6
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
+start mods -AppleLanguages '(th)'; shot mods 4
+# A texture pack from a file is unpacked and switched on; the store's own file beside it is left out.
+mkdir -p "$work/zip/test-pack/hd"; echo x > "$work/zip/icon.png"; echo '[pack]' > "$work/zip/test-pack/manifest.ini"
+head -c 3000000 /dev/zero > "$work/zip/test-pack/hd/a.png"
+(cd "$work/zip" && zip -qr "$docs/test-mod.zip" .)
+start mods -AppleLanguages '(th)'; shot mods-installed 5
+[ "$(wc -c < "$docs/mods/test-pack/hd/a.png" | tr -d ' ')" = 3000000 ] && grep -q 'packs = test-pack' "$docs/settings.ini" && [ ! -e "$docs/mods/.partial" ] \
+  || { echo "the test pack was not installed"; find "$docs/mods"; cat "$docs/settings.ini"; failed=1; }
+rm "$docs/test-mod.zip"
 # An image of some other disc is refused and leaves nothing behind.
 python3 "$here/tests/make_iso.py" "$docs/other.iso" other 3
 start -AppleLanguages '(en)'; shot launcher-other-disc 5

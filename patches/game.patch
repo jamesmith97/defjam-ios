@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c0c1bec..2208ccb 100644
+index c0c1bec..39a8ec4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -93,7 +93,7 @@ endif()
@@ -11,7 +11,7 @@ index c0c1bec..2208ccb 100644
          option(DEFJAM_BUILD_APP "Build the game-free app (src/app)" OFF)
      else()
          option(DEFJAM_BUILD_APP "Build the game-free app (src/app)" ON)
-@@ -174,7 +174,16 @@ if(DEFJAM_BUILD_GAME)
+@@ -174,7 +174,17 @@ if(DEFJAM_BUILD_GAME)
          # in pc_ui.cpp; pc_launcher.cpp is the Direct3D 11 one.
          list(FILTER HOOK_SOURCES EXCLUDE REGEX "/(watchpoint\\.c|pc_launcher\\.cpp)$")
          set(HOST_SOURCES src/host_posix.c src/host_posix_keys.c)
@@ -19,17 +19,18 @@ index c0c1bec..2208ccb 100644
 +        if(IOS)
 +            # The setup screen and the touch pad (src/ios), and the files of the app bundle.
 +            enable_language(OBJC)
-+            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m src/ios/support_sheet.m)
++            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m src/ios/support_sheet.m
++                src/ios/mods_page.m)
 +            set_source_files_properties(${IOS_UIKIT_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 +            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png" "ios/bundle/*.jpg")
 +            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 +            list(APPEND HOST_SOURCES ${IOS_UIKIT_SOURCES} ${IOS_BUNDLE_FILES}
-+                 src/ios/ios_bridge.c src/ios/touch_layout.c src/ios/xiso.c)
++                 src/ios/ios_bridge.c src/ios/touch_layout.c src/ios/xiso.c src/ios/pack_zip.c)
 +        elseif(APPLE)
              enable_language(OBJC)
              list(APPEND HOST_SOURCES src/host_macos.m)
          endif()
-@@ -215,7 +224,19 @@ if(DEFJAM_BUILD_GAME)
+@@ -215,7 +225,19 @@ if(DEFJAM_BUILD_GAME)
          defjam_app_icon(${PROJECT_NAME})
          target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp recomp_settings defjam_imgui
                                SDL3::SDL3 Vulkan::Vulkan ${CMAKE_DL_LIBS} m)
@@ -39,7 +40,7 @@ index c0c1bec..2208ccb 100644
 +            # nothing else refers to it, so the linker is told to bring it and to export it.
 +            target_link_libraries(${PROJECT_NAME} PRIVATE "-framework UIKit" "-framework Foundation"
 +                "-framework GameController" "-framework UniformTypeIdentifiers" "-framework Metal"
-+                "-framework QuartzCore" "-framework IOSurface" "-framework CoreGraphics" c++)
++                "-framework QuartzCore" "-framework IOSurface" "-framework CoreGraphics" c++ z)
 +            target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,_vkGetInstanceProcAddr -Wl,-export_dynamic)
 +            target_include_directories(${PROJECT_NAME} PRIVATE ${XBOXRECOMP_DIR}/src/input)
 +            set_target_properties(${PROJECT_NAME} PROPERTIES

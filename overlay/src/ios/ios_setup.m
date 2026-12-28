@@ -16,8 +16,9 @@
 #include <stdatomic.h>
 #include <unistd.h>
 
-#import "glass.h"
 #include "ios_bridge.h"
+#import "launcher_ui.h"
+#import "mods_page.h"
 #include "recomp_settings.h"
 #import "support_sheet.h"
 #import "touch_view.h"
@@ -27,19 +28,6 @@
 #define DEFJAM_XBE_SHA256 "31cc0d11f7c656b1a6f337fdf7d9bbaac9df11c324a2fb881f7eb639d4be00c2"
 #endif
 static NSString *const kXbeHash = @DEFJAM_XBE_SHA256;
-
-static NSString *T(NSString *thai, NSString *english)
-{
-    static BOOL th;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ th = [NSLocale.preferredLanguages.firstObject hasPrefix:@"th"]; });
-    return th ? thai : english;
-}
-
-static NSString *documents(void)
-{
-    return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-}
 
 static BOOL right_xbe(NSString *path)
 {
@@ -53,12 +41,6 @@ static BOOL right_xbe(NSString *path)
     for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
         [hex appendFormat:@"%02x", h[i]];
     return [hex isEqualToString:kXbeHash];
-}
-
-/* The disc can be unpacked again, so it stays out of the device's backup. */
-static void keep_out_of_backup(NSString *path)
-{
-    [[NSURL fileURLWithPath:path] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
 }
 
 /* Give a folder with the right default.xbe the name the game looks for. An existing game folder
@@ -219,34 +201,6 @@ static NSString *value_name(const RecompSetting *s, int value)
 
 typedef NS_ENUM(NSInteger, DJState) { DJMissing, DJWorking, DJReady, DJStarting };
 
-static UIColor *gold(void) { return [UIColor colorWithRed:.945 green:.753 blue:.298 alpha:1]; }
-
-static UILabel *label(CGFloat size, UIFontWeight weight, UIColor *color)
-{
-    UILabel *l = [UILabel new];
-    l.font = [UIFont systemFontOfSize:size weight:weight];
-    l.textColor = color;
-    l.adjustsFontSizeToFitWidth = YES;
-    l.minimumScaleFactor = .7;
-    return l;
-}
-
-static UIImage *symbol(NSString *name, CGFloat size, UIColor *color)
-{
-    UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightSemibold];
-    return [[UIImage systemImageNamed:name withConfiguration:c] imageWithTintColor:color
-                                                                     renderingMode:UIImageRenderingModeAlwaysOriginal];
-}
-
-static void set_title(UIButton *b, NSString *title, CGFloat size, UIColor *color)
-{
-    UIButtonConfiguration *c = b.configuration;
-    c.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
-        NSFontAttributeName: [UIFont systemFontOfSize:size weight:UIFontWeightSemibold], NSForegroundColorAttributeName: color }];
-    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    b.configuration = c;
-}
-
 @interface DJLauncher : UIViewController <UIDocumentPickerDelegate>
 @property (atomic) BOOL finished;
 @end
@@ -398,10 +352,11 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     files.showsMenuAsPrimaryAction = YES;
     files.menu = [self filesMenu];
     _tools = @[ _settings, files,
+        [self tool:T(@"มอด", @"Mods") symbol:@"puzzlepiece.extension" action:@selector(openMods)],
         [self tool:T(@"ปุ่มควบคุม", @"Controls") symbol:@"gamecontroller" action:@selector(openPad)],
         [self tool:T(@"แจ้งบัค", @"Report") symbol:@"exclamationmark.bubble" action:@selector(shareLog:)] ];
     UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:_tools];
-    tools.spacing = 8;
+    tools.spacing = 6;
     tools.distribution = UIStackViewDistributionFillEqually;
 
     UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[ chips, title, sub, _primary, tools, [self credit] ]];
@@ -627,6 +582,8 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://www.facebook.com/share/1Er6mhTZPo/?mibextid=wwXIfr"]
                                      options:@{} completionHandler:nil];
 }
+
+- (void)openMods { [self presentViewController:[DJMods new] animated:YES completion:nil]; }
 
 - (void)openPad
 {
