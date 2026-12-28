@@ -9,4 +9,7 @@
 - (void)installFile:(NSURL *)zip;
 @end
 
+/* Put the Thai language pack that comes with the app in the mods folder, and switch it on the first time. */
+void mods_add_thai(void);
+
 #endif

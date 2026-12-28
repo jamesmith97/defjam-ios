@@ -112,6 +112,31 @@ static void switch_pack(NSString *name, BOOL on)
     pc_settings_save();
 }
 
+void mods_add_thai(void)
+{
+    static NSString *const name = @"thai-defjam", *const key = @"thaiPackBuild";
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *from = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:name];
+    NSString *to = [mods_folder() stringByAppendingPathComponent:name];
+    NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"], *had = [defaults stringForKey:key];
+
+    /* Once for each build of the app: a pack the player deleted stays away. */
+    if (!is_language(from) || !build || [had isEqualToString:build] || (had && !is_language(to)))
+        return;
+    NSString *next = [partial_folder() stringByAppendingPathComponent:name];
+    [files createDirectoryAtPath:partial_folder() withIntermediateDirectories:YES attributes:nil error:nil];
+    [files removeItemAtPath:next error:nil];
+    if (![files copyItemAtPath:from toPath:next error:nil])
+        return;
+    [files removeItemAtPath:to error:nil];
+    if (![files moveItemAtPath:next toPath:to error:nil])
+        return;
+    if (!had)
+        switch_pack(name, YES);
+    [defaults setObject:build forKey:key];
+}
+
 static NSString *in_mb(unsigned long long bytes)
 {
     return [NSByteCountFormatter stringFromByteCount:(long long)bytes countStyle:NSByteCountFormatterCountStyleFile];

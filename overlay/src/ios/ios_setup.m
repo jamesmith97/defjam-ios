@@ -312,6 +312,7 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    mods_add_thai();
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.view.backgroundColor = [UIColor colorWithRed:.02 green:.015 blue:.01 alpha:1];
     self.view.tintColor = gold();

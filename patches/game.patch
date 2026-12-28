@@ -102,6 +102,20 @@ index fd81962..e3ff88a 100644
      char text[RECOMP_SETTING_TEXT_MAX];
  
      xbox_HostInputDefaults(cfg);
+diff --git a/src/hooks/pc_language.c b/src/hooks/pc_language.c
+index ba5ca4b..267f7e0 100644
+--- a/src/hooks/pc_language.c
++++ b/src/hooks/pc_language.c
+@@ -393,6 +393,9 @@ static int valid_target(const char *t)
+     snprintf(copy, sizeof copy, "%s", t);
+     while ((part = next_token(&cursor, '|')) != NULL) {
+         part = trim(part);
++        if (part != copy)                       /* an archive entry may have spaces: "Ferro Outline.ttf" */
++            for (char *c = part; *c; c++)
++                if (*c == ' ') *c = '_';
+         if (!safe_name(part, 1) || part[0] == '/' || part[strlen(part) - 1] == '/') return 0;
+     }
+     return t[0] && t[strlen(t) - 1] != '|';
 diff --git a/src/hooks/pc_mods.cpp b/src/hooks/pc_mods.cpp
 index 7f2177a..af599fe 100644
 --- a/src/hooks/pc_mods.cpp

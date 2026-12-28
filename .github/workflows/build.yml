@@ -1,5 +1,5 @@
 # Builds the unsigned app from the owner's own default.xbe, for the owner's own use.
-# default.xbe comes from the release game-files in RELEASE_REPO, by itself or in defjam-files.zip, and the app goes to a new release there. That repository
+# default.xbe comes from the release game-files in RELEASE_REPO, by itself or in defjam-files.zip, or from disc/ in its branch disc, and the app goes to a new release there. That repository
 # is private: the app and the build log hold game code, so neither is ever printed or kept here.
 # RELEASE_TOKEN: a token that reads and writes releases (Contents) in RELEASE_REPO.
 name: Build IPA
@@ -21,6 +21,7 @@ jobs:
         run: |
           [ -n "$GH_TOKEN" ] || { echo "::error::The secret RELEASE_TOKEN is not set"; exit 1; }
           gh release view game-files --repo "$RELEASE_REPO" --json assets --jq '.assets[].name' | grep -qxE 'default.xbe|defjam-files.zip' \
+            || gh api "repos/$RELEASE_REPO/contents/disc?ref=disc" --jq '.[].name' | grep -qx default.xbe \
             || { echo "::error::The release game-files has no default.xbe or defjam-files.zip, or the token cannot read it"; exit 1; }
   build:
     needs: inputs
@@ -46,7 +47,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          gh release download game-files --repo "$RELEASE_REPO" --pattern default.xbe --pattern defjam-files.zip --dir "$RUNNER_TEMP/game"
+          gh release download game-files --repo "$RELEASE_REPO" --pattern default.xbe --pattern defjam-files.zip --dir "$RUNNER_TEMP/game" \
+            || { mkdir -p "$RUNNER_TEMP/game"
+                 gh api -H 'Accept: application/vnd.github.raw' "repos/$RELEASE_REPO/contents/disc/default.xbe?ref=disc" > "$RUNNER_TEMP/game/default.xbe"; }
           [ -f "$RUNNER_TEMP/game/default.xbe" ] || unzip -q "$RUNNER_TEMP/game/defjam-files.zip" default.xbe -d "$RUNNER_TEMP/game"
           bash build/lift.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/game/default.xbe" > "$RUNNER_TEMP/build.log" 2>&1 \
             || { echo "::error::The translation failed; its log is in the private release"; exit 1; }

@@ -35,6 +35,7 @@ app=$work/Preview.app; mkdir "$app"
 bash "$here/build/python.sh" "$src" "$work/py" iphonesimulator && cp -R "$work/py/app/." "$app/" || exit 1
 sed -e 's/iPhoneOS/iPhoneSimulator/' -e 's/>DefJam</>Preview</' "$src/ios/Info.plist" > "$app/Info.plist"
 cp "$src"/ios/bundle/* "$app/"
+cp -R "$here/langpack/pack" "$app/thai-defjam"
 python3 "$here/tests/make_iso.py" "$work/game.iso" XBEH-test 118
 hash=$(printf XBEH-test | shasum -a 256 | cut -d' ' -f1)
 set=$tk/src/settings
