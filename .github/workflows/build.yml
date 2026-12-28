@@ -5,6 +5,12 @@
 name: Build IPA
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Kind of Mac to build on; another one helps when none is free
+        type: choice
+        options: [macos-15, macos-15-intel, macos-26]
+        default: macos-15
 permissions:
   contents: read
 concurrency:
@@ -25,7 +31,7 @@ jobs:
             || { echo "::error::The release game-files has no default.xbe or defjam-files.zip, or the token cannot read it"; exit 1; }
   build:
     needs: inputs
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
