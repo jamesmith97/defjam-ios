@@ -27,22 +27,26 @@ for t in "$work/win32_compat_posix/win32_compat_posix_test" "$work/mmio_trap_pos
   echo "== ${t##*/}"
   # shellcheck disable=SC2086
   xcrun simctl spawn "$dev" $t > "$work/run.log" 2>&1; code=$?
-  tail -45 "$work/run.log"; echo "exit $code"
+  grep FAIL "$work/run.log"; tail -25 "$work/run.log"; echo "exit $code"
   [ $code = 0 ] || failed=1
 done
 
 app=$work/Preview.app; mkdir "$app"
+bash "$here/build/python.sh" "$src" "$work/py" iphonesimulator && cp -R "$work/py/app/." "$app/" || exit 1
 sed -e 's/iPhoneOS/iPhoneSimulator/' -e 's/>DefJam</>Preview</' "$src/ios/Info.plist" > "$app/Info.plist"
 cp "$src"/ios/bundle/* "$app/"
 python3 "$here/tests/make_iso.py" "$work/game.iso" XBEH-test 118
 hash=$(printf XBEH-test | shasum -a 256 | cut -d' ' -f1)
 set=$tk/src/settings
 xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_settings.c" -o "$work/settings.o" || exit 1
+xcrun --sdk iphonesimulator clang -target "$target" -c -Wall -DDEFJAM_VERSION='"1.4.0"' -I"$work/py/Python.framework/Headers" -I"$src/src" \
+  "$src/src/ios/ios_python.c" -o "$work/python.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet,mods_page}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/settings.o" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet,mods_page}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
   -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers \
+  -F"$work/py" -framework Python -Wl,-rpath,@executable_path/Frameworks \
   -framework QuartzCore -framework CoreGraphics -lz -o "$app/Preview" || exit 1
-codesign -s - "$app"
+codesign -s - "$app"/Frameworks/*.framework 2> /dev/null; codesign -s - "$app"
 id=io.github.defjamffny.ios
 xcrun simctl install "$dev" "$app"
 start() { xcrun simctl terminate "$dev" $id > /dev/null 2>&1; xcrun simctl launch "$dev" $id "$@"; }
@@ -60,6 +64,11 @@ head -c 3000000 /dev/zero > "$work/zip/test-pack/hd/a.png"
 start mods -AppleLanguages '(th)'; shot mods-installed 5
 [ "$(wc -c < "$docs/mods/test-pack/hd/a.png" | tr -d ' ')" = 3000000 ] && grep -q 'packs = test-pack' "$docs/settings.ini" && [ ! -e "$docs/mods/.partial" ] \
   || { echo "the test pack was not installed"; find "$docs/mods"; cat "$docs/settings.ini"; failed=1; }
+# A clothing pack goes through the helper, in Python; turning it on needs the game's files, which are not here.
+python3 "$here/tests/make_clothing.py" "$docs/test-mod.zip"
+start mods -AppleLanguages '(th)'; shot mods-clothing 12
+grep -q test-shirt "$docs/mod-manager/state.json" && [ -e "$docs/mods/test-shirt/red/01.png" ] \
+  || { echo "the clothing pack was not installed"; find "$docs/mods" "$docs/mod-manager"; cat "$docs/mod-manager/progress.ini"; failed=1; }
 rm "$docs/test-mod.zip"
 # An image of some other disc is refused and leaves nothing behind.
 python3 "$here/tests/make_iso.py" "$docs/other.iso" other 3

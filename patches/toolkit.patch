@@ -304,7 +304,7 @@ index ea0faac..f4f9795 100644
  
  #define MMIO_TRAP_MAX 32
 diff --git a/src/platform/win32_compat.c b/src/platform/win32_compat.c
-index 0bc888d..7df9acd 100644
+index 0bc888d..2fb2617 100644
 --- a/src/platform/win32_compat.c
 +++ b/src/platform/win32_compat.c
 @@ -35,7 +35,7 @@
@@ -369,7 +369,7 @@ index 0bc888d..7df9acd 100644
 +    int flags = !baseAddr ? VM_FLAGS_ANYWHERE : replace ? VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE : VM_FLAGS_FIXED;
 +    vm_prot_t want = VM_PROT_READ | ((prot & PROT_WRITE) ? VM_PROT_WRITE : 0);
 +    kern_return_t kr = mach_vm_map(mach_task_self(), &at, size, 0, flags, entry, (memory_object_offset_t)off,
-+                                   FALSE, want, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE);
++                                   FALSE, want, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_SHARE);
 +    return kr == KERN_SUCCESS ? (void *)(uintptr_t)at : MAP_FAILED;
 +}
 +#else

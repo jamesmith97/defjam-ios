@@ -4,6 +4,9 @@
  * A pack is a folder in Documents/mods. The game reads which ones to use from settings.ini: texture
  * packs in [textures] packs, where the last wins, and one language pack in [language] pack. The
  * downloads are the ones of mod_list.h, checked against its SHA-256 before anything is unpacked.
+ *
+ * Fighters and clothing are not used as they come: upstream's helper installs them, makes the game's
+ * files from them and the disc, and keeps the list in mod-manager/state.json (ios_python.h).
  */
 #import <CommonCrypto/CommonDigest.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -13,6 +16,7 @@
 #include <unistd.h>
 
 #include "ios_bridge.h"
+#include "ios_python.h"
 #import "launcher_ui.h"
 #include "mod_list.h"
 #import "mods_page.h"
@@ -29,6 +33,23 @@ static BOOL has_file(NSString *folder, NSString *name)
 static BOOL is_language(NSString *folder) { return has_file(folder, @"language.ini"); }
 static BOOL is_pack(NSString *folder) { return is_language(folder) || has_file(folder, @"manifest.ini"); }
 
+/* Of the two kinds the helper looks after. */
+static BOOL is_fighter(NSString *folder) { return has_file(folder, @"fighters.json"); }
+static BOOL is_managed(NSString *folder) { return is_fighter(folder) || has_file(folder, @"clothing.json"); }
+
+static NSDictionary *helper_state(void)
+{
+    NSData *d = [NSData dataWithContentsOfFile:[documents() stringByAppendingPathComponent:@"mod-manager/state.json"]];
+    id state = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+    return [state isKindOfClass:NSDictionary.class] ? state : nil;
+}
+
+static BOOL managed_is(NSString *list, NSString *name)
+{
+    id names = helper_state()[list];
+    return [names isKindOfClass:NSArray.class] && [names containsObject:name];
+}
+
 static NSString *setting(const char *section, const char *key)
 {
     const RecompSetting *s = recomp_settings_find(section, key);
@@ -43,6 +64,8 @@ static NSArray<NSString *> *packs_on(void)
 
 static BOOL is_on(NSString *name)
 {
+    if (is_managed([mods_folder() stringByAppendingPathComponent:name]))
+        return managed_is(@"fighters", name) || managed_is(@"clothing", name);
     return is_language([mods_folder() stringByAppendingPathComponent:name])
         ? [setting("language", "pack") isEqualToString:name] : [packs_on() containsObject:name];
 }
@@ -239,7 +262,12 @@ static NSString *in_mb(unsigned long long bytes)
 {
     __weak DJMods *me = self;
     UISwitch *on = [[UISwitch alloc] initWithFrame:CGRectZero primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
-        switch_pack(folder, ((UISwitch *)a.sender).on);
+        BOOL want = ((UISwitch *)a.sender).on;
+        if (is_managed([mods_folder() stringByAppendingPathComponent:folder])) {
+            [me switchManaged:folder named:name on:want];
+            return;
+        }
+        switch_pack(folder, want);
         [me list];                              /* one language at a time: another may have gone off */
     }]];
     on.on = is_on(folder);
@@ -268,7 +296,8 @@ static NSString *in_mb(unsigned long long bytes)
         const ModDownload *m = &k_mods[i];
         NSString *folder = @(m->folder), *name = @(m->name);
         NSArray<UIView *> *controls;
-        if (is_pack([mods_folder() stringByAppendingPathComponent:folder]))
+        NSString *home = [mods_folder() stringByAppendingPathComponent:folder];
+        if (is_pack(home) || is_managed(home))
             controls = [self controlsFor:folder named:name];
         else {
             UIButton *get = [self button:_halves[folder] ? T(@"โหลดต่อ", @"Resume") : T(@"ติดตั้ง", @"Install") main:YES action:NULL];
@@ -281,12 +310,16 @@ static NSString *in_mb(unsigned long long bytes)
                                     controls:controls]];
     }
     for (NSString *n in [NSFileManager.defaultManager contentsOfDirectoryAtPath:mods_folder() error:nil])
-        if (place_in_list(n) == MOD_COUNT && is_pack([mods_folder() stringByAppendingPathComponent:n]))
+        if (place_in_list(n) == MOD_COUNT && ![n hasPrefix:@"fighter-ui-"]      /* what the helper made for a fighter */
+                && (is_pack([mods_folder() stringByAppendingPathComponent:n]) || is_managed([mods_folder() stringByAppendingPathComponent:n])))
             [others addObject:n];
-    for (NSString *n in [others sortedArrayUsingSelector:@selector(localizedStandardCompare:)])
-        [_rows addArrangedSubview:[self card:n about:is_language([mods_folder() stringByAppendingPathComponent:n])
-                                              ? T(@"มอดภาษา เปิดได้ทีละภาษา", @"Language pack, one at a time") : T(@"มอดภาพ", @"Texture pack")
-                                    controls:[self controlsFor:n named:n]]];
+    for (NSString *n in [others sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+        NSString *home = [mods_folder() stringByAppendingPathComponent:n];
+        NSString *about = is_language(home) ? T(@"มอดภาษา เปิดได้ทีละภาษา", @"Language pack, one at a time")
+            : is_fighter(home) ? T(@"มอดตัวละคร", @"Fighter pack") : is_managed(home) ? T(@"มอดเสื้อผ้า", @"Clothing pack")
+            : T(@"มอดภาพ", @"Texture pack");
+        [_rows addArrangedSubview:[self card:n about:about controls:[self controlsFor:n named:n]]];
+    }
 }
 
 - (void)idle:(NSString *)note
@@ -319,12 +352,73 @@ static NSString *in_mb(unsigned long long bytes)
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:T(@"ยกเลิก", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:T(@"ลบ", @"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        if (is_managed([mods_folder() stringByAppendingPathComponent:folder])) {
+            [self work:T(@"กำลังลบ…", @"Deleting…") done:[NSString stringWithFormat:T(@"ลบ %@ แล้ว", @"%@ was deleted"), name] on:^NSString *{
+                NSString *problem = is_on(folder) ? [self setManaged:folder on:NO] : nil;
+                return problem ?: [self helper:"remove" pack:folder zip:nil];
+            }];
+            return;
+        }
         switch_pack(folder, NO);
         NSError *e = nil;
         BOOL gone = [NSFileManager.defaultManager removeItemAtPath:[mods_folder() stringByAppendingPathComponent:folder] error:&e];
         [self idle:gone ? [NSString stringWithFormat:T(@"ลบ %@ แล้ว", @"%@ was deleted"), name] : e.localizedDescription];
     }]];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+/* ── Upstream's helper ── */
+
+/* Run one of its commands to the end, showing what it says. nil, or what went wrong. Not on the first thread. */
+- (NSString *)helper:(const char *)command pack:(NSString *)pack zip:(NSString *)zip
+{
+    NSString *root = [documents() stringByAppendingPathComponent:@"mod-manager"];
+    NSString *notes = [root stringByAppendingPathComponent:@"progress.ini"], *said = nil;
+    int code = 1;
+
+    [NSFileManager.defaultManager removeItemAtPath:notes error:nil];
+    if (!ios_python_mods(command, documents().fileSystemRepresentation, pack.UTF8String, zip.fileSystemRepresentation))
+        return T(@"เปิดตัวแปลงมอดไม่ได้", @"The mod helper did not start.");
+    for (BOOL ended = NO, asked = NO; !ended; ) {
+        usleep(100000);
+        ended = ios_python_ended(&code) != 0;
+        if (atomic_load(&_stop) && !asked)
+            asked = [NSData.data writeToFile:[root stringByAppendingPathComponent:@"cancel"] atomically:NO];
+        for (NSString *line in [[NSString stringWithContentsOfFile:notes encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"])
+            if ([line hasPrefix:@"message="] && ![line isEqualToString:said]) {
+                said = line;
+                dispatch_async(dispatch_get_main_queue(), ^{ self->_note.text = [line substringFromIndex:8]; });
+            }
+    }
+    return !code ? nil : said.length > 8 ? [said substringFromIndex:8] : T(@"ตัวแปลงมอดทำงานไม่สำเร็จ ดูใน log", @"The mod helper failed; see the log.");
+}
+
+/* The helper builds a fighter or clothes from the game's own files, so those must be here. */
+- (NSString *)setManaged:(NSString *)folder on:(BOOL)on
+{
+    BOOL fighter = is_fighter([mods_folder() stringByAppendingPathComponent:folder]);
+    if (on && !has_file([documents() stringByAppendingPathComponent:@"game"], @"default.xbe"))
+        return T(@"ติดตั้งแล้ว แต่ต้องแตกไฟล์เกมจาก ISO ก่อนจึงจะเปิดมอดนี้ได้", @"Installed. Unpack the game from its ISO before turning this mod on.");
+    return [self helper:fighter ? (on ? "fighter-enable" : "fighter-disable") : (on ? "clothing-enable" : "clothing-disable")
+                   pack:folder zip:nil];
+}
+
+- (void)work:(NSString *)note done:(NSString *)done on:(NSString *(^)(void))job
+{
+    atomic_store(&_stop, 0);
+    [self busy:note];
+    _bar.hidden = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *problem = job();
+        dispatch_async(dispatch_get_main_queue(), ^{ [self idle:problem ?: done]; });
+    });
+}
+
+- (void)switchManaged:(NSString *)folder named:(NSString *)name on:(BOOL)on
+{
+    [self work:on ? T(@"กำลังเตรียมมอดจากไฟล์เกม…", @"Preparing the mod from the game files…") : T(@"กำลังปิดมอด…", @"Turning the mod off…")
+          done:[NSString stringWithFormat:on ? T(@"เปิด %@ แล้ว", @"%@ is on") : T(@"ปิด %@ แล้ว", @"%@ is off"), name]
+            on:^NSString *{ return [self setManaged:folder on:on]; }];
 }
 
 /* ── Getting one ── */
@@ -485,7 +579,7 @@ static int unpacked(uint64_t done, uint64_t total, void *user)
         if (error)
             problem = error.localizedDescription;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!problem)
+            if (!problem && !is_managed([mods_folder() stringByAppendingPathComponent:name]))
                 switch_pack(name, YES);
             [self idle:problem ?: [NSString stringWithFormat:T(@"ติดตั้งและเปิด %@ แล้ว", @"%@ is installed and on"),
                                    m ? @(m->name) : name]];
@@ -547,9 +641,15 @@ static int unpacked(uint64_t done, uint64_t total, void *user)
     case PACK_WRITE:     return T(@"เขียนไฟล์ไม่ได้ พื้นที่อาจเต็ม", @"The files could not be written. The device may be full.");
     case PACK_CANCELLED: return T(@"หยุดแล้ว", @"Stopped.");
     }
+    if (is_managed(part)) {                 /* the helper checks and unpacks it its own way */
+        NSString *problem;
+        [fm removeItemAtPath:part error:nil];
+        problem = [self helper:"install-local" pack:nil zip:path] ?: [self setManaged:@(name) on:YES];
+        *named = @(name);
+        return problem;
+    }
     if (!is_pack(part))
-        return T(@"ลงได้เฉพาะมอดภาพและมอดภาษา มอดตัวละครกับเสื้อผ้ายังไม่รองรับ",
-                 @"Only texture and language packs work so far, not fighters or clothing.");
+        return T(@"ZIP นี้ไม่ใช่มอดของเกมนี้", @"This ZIP is not a mod for this game.");
     /* An earlier copy of the pack goes only once the new one is whole. */
     home = [mods_folder() stringByAppendingPathComponent:@(name)];
     [fm removeItemAtPath:home error:nil];

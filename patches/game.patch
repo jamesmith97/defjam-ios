@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c0c1bec..39a8ec4 100644
+index c0c1bec..3cfd197 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -93,7 +93,7 @@ endif()
@@ -25,12 +25,12 @@ index c0c1bec..39a8ec4 100644
 +            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png" "ios/bundle/*.jpg")
 +            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 +            list(APPEND HOST_SOURCES ${IOS_UIKIT_SOURCES} ${IOS_BUNDLE_FILES}
-+                 src/ios/ios_bridge.c src/ios/touch_layout.c src/ios/xiso.c src/ios/pack_zip.c)
++                 src/ios/ios_bridge.c src/ios/touch_layout.c src/ios/xiso.c src/ios/pack_zip.c src/ios/ios_python.c)
 +        elseif(APPLE)
              enable_language(OBJC)
              list(APPEND HOST_SOURCES src/host_macos.m)
          endif()
-@@ -215,7 +225,19 @@ if(DEFJAM_BUILD_GAME)
+@@ -215,7 +225,24 @@ if(DEFJAM_BUILD_GAME)
          defjam_app_icon(${PROJECT_NAME})
          target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp recomp_settings defjam_imgui
                                SDL3::SDL3 Vulkan::Vulkan ${CMAKE_DL_LIBS} m)
@@ -43,6 +43,11 @@ index c0c1bec..39a8ec4 100644
 +                "-framework QuartzCore" "-framework IOSurface" "-framework CoreGraphics" c++ z)
 +            target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,_vkGetInstanceProcAddr -Wl,-export_dynamic)
 +            target_include_directories(${PROJECT_NAME} PRIVATE ${XBOXRECOMP_DIR}/src/input)
++            # Python for the mod helper, laid out by the port's build/python.sh, which also fills the app with it.
++            set(DEFJAM_PYTHON "" CACHE PATH "The folder that holds Python.framework for iOS")
++            target_include_directories(${PROJECT_NAME} PRIVATE "${DEFJAM_PYTHON}/Python.framework/Headers")
++            target_link_options(${PROJECT_NAME} PRIVATE "-F${DEFJAM_PYTHON}" "-Wl,-rpath,@executable_path/Frameworks")
++            target_link_libraries(${PROJECT_NAME} PRIVATE "-framework Python")
 +            set_target_properties(${PROJECT_NAME} PROPERTIES
 +                MACOSX_BUNDLE TRUE
 +                OUTPUT_NAME DefJam
@@ -51,6 +56,15 @@ index c0c1bec..39a8ec4 100644
              # Shift held at start-up (src/host_posix.c) is read from the window server.
              target_link_libraries(${PROJECT_NAME} PRIVATE "-framework ApplicationServices" "-framework AppKit")
              # SDL opens the Vulkan loader by name, and macOS's search does not
+@@ -244,7 +271,7 @@ if(DEFJAM_BUILD_GAME)
+     endif()
+     # Keep the version out of compile commands for sources that do not read it.
+     set_property(SOURCE src/hooks/pc_debug.c src/hooks/pc_launcher_home.cpp src/hooks/pc_mods.cpp
+-        src/hooks/pc_settings.c src/hooks/pc_ui.cpp APPEND PROPERTY COMPILE_DEFINITIONS
++        src/hooks/pc_settings.c src/hooks/pc_ui.cpp src/ios/ios_python.c APPEND PROPERTY COMPILE_DEFINITIONS
+         DEFJAM_VERSION=\"${PROJECT_VERSION}\")
+     # Report provenance belongs to the sampler. Avoid changing every lifted
+     # file's compile command when only the source revision changes.
 diff --git a/src/hooks/pc_input.c b/src/hooks/pc_input.c
 index fd81962..e3ff88a 100644
 --- a/src/hooks/pc_input.c
@@ -88,6 +102,66 @@ index fd81962..e3ff88a 100644
      char text[RECOMP_SETTING_TEXT_MAX];
  
      xbox_HostInputDefaults(cfg);
+diff --git a/src/hooks/pc_mods.cpp b/src/hooks/pc_mods.cpp
+index 7f2177a..af599fe 100644
+--- a/src/hooks/pc_mods.cpp
++++ b/src/hooks/pc_mods.cpp
+@@ -38,6 +38,13 @@
+ #include <mach-o/dyld.h>
+ #endif
+ #include <spawn.h>
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#define MODS_IOS 1
++#include "ios/ios_python.h"
++#endif
++#endif
+ #include <sys/wait.h>
+ #include <sys/file.h>
+ #include <sys/stat.h>
+@@ -242,6 +249,9 @@ static bool start_job(const std::string &requested, const std::string &id,
+     if (!app::payload().empty()) source = app::payload() / "source";
+ #endif
+     if (!fs::is_regular_file(source / "setup/mods.py", error)) source = fs::u8path(DEFJAM_MOD_SOURCE_DIR);
++#if defined(MODS_IOS)
++    source = fs::u8path(ios_python_bundle()) / "helper";
++#endif
+     auto script = source / "setup/mods.py";
+     auto python = source.parent_path() /
+ #if defined(_WIN32)
+@@ -306,6 +316,13 @@ static bool start_job(const std::string &requested, const std::string &id,
+         status = "Could not start mod helper."; return false;
+     }
+     CloseHandle(child.hThread); process = child.hProcess;
++#else
++#if defined(MODS_IOS)
++    // An iOS app starts no other program: Python runs in this one (src/ios/ios_python.h).
++    std::vector<const char *> script_args;
++    for (size_t i = 2; i < args.size(); i++) script_args.push_back(args[i].c_str());    // after "python3 -B"
++    script_args.push_back(nullptr);
++    if (!ios_python_start(script_args.data())) { status = "Could not start mod helper."; return false; }
+ #else
+     std::vector<char *> argv;
+     for (auto &arg : args) argv.push_back(arg.data()); argv.push_back(nullptr);
+@@ -322,6 +339,7 @@ static bool start_job(const std::string &requested, const std::string &id,
+     int result = posix_spawnp(&process,interpreter.c_str(),&files,&attr,argv.data(),environ);
+     posix_spawn_file_actions_destroy(&files); posix_spawnattr_destroy(&attr);
+     if (result) { status = "Could not start mod helper: " + std::to_string(result); return false; }
++#endif
+ #endif
+     enable_after_install = requested == "install-enable" ? id : "";
+     job_command = command; job_fraction = -1.0f; job_failed = false; job_started = std::chrono::steady_clock::now();
+@@ -370,6 +388,9 @@ bool mod_poll() {
+ #if defined(_WIN32)
+     DWORD code;
+     if (GetExitCodeProcess(process,&code) && code != STILL_ACTIVE) { complete = true; ok = code == 0; CloseHandle(process); process = nullptr; }
++#elif defined(MODS_IOS)
++    int code = 0;
++    if (ios_python_ended(&code)) { complete = true; ok = code == 0; }
+ #else
+     int code = 0; pid_t result = waitpid(process,&code,WNOHANG);
+     if (result == process || (result < 0 && errno != EINTR)) { complete = true; ok = result == process && WIFEXITED(code) && WEXITSTATUS(code) == 0; process = -1; }
 diff --git a/src/hooks/pc_settings.c b/src/hooks/pc_settings.c
 index 26a7e5f..922c373 100644
 --- a/src/hooks/pc_settings.c

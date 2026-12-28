@@ -26,7 +26,7 @@ int main(int argc, char **argv)
         if (fd >= 0) fstat(fd, &st);
         mkdir(m->folder, 0755);
         if (!r) r = (int)pack_extract(fd, m->folder, NULL, NULL);
-        snprintf(manifest, sizeof manifest, "%s/manifest.ini", m->folder);
+        snprintf(manifest, sizeof manifest, "%s/%s", m->folder, m->helper ? "fighters.json" : "manifest.ini");
         int ok = !got && !r && !strcmp(name, m->folder) && (unsigned long long)st.st_size == m->size && !access(manifest, R_OK);
         printf("%s: %s, folder %s, %llu bytes unpacked\n", m->name, ok ? "ok" : "FAILED", name, (unsigned long long)bytes);
         failed |= !ok;
