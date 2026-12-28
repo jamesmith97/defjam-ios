@@ -1,0 +1,96 @@
+Beige	เบจ
+Black	ดำ
+Blue	น้ำเงิน
+Brown	น้ำตาล
+Green	เขียว
+Yellow	เหลือง
+Red	แดง
+Orange	ส้ม
+Silver	เงิน
+White	ขาว
+Gray	เทา
+Purple	ม่วง
+Pink	ชมพู
+Navy	กรมท่า
+Navy Blue	น้ำเงินกรมท่า
+Gold	ทอง
+Diamond	เพชร
+Olive	เขียวมะกอก
+Maroon	แดงเลือดหมู
+Light Green	เขียวอ่อน
+Light Blue	ฟ้า
+Light Gray	เทาอ่อน
+Light Orange	ส้มอ่อน
+Dark Blue	น้ำเงินเข้ม
+Dark Brown	น้ำตาลเข้ม
+Dark Gray	เทาเข้ม
+Dark Green	เขียวเข้ม
+Dark Orange	ส้มเข้ม
+Dark	เข้ม
+Dark Sand Blast	พ่นทรายเข้ม
+Sand Blast	พ่นทราย
+Gray Blast	เทาพ่นทราย
+Bright Blue	ฟ้าสด
+Brilliant Blue	น้ำเงินสด
+Royal Blue	น้ำเงินรอยัล
+Sport Royal	สปอร์ตรอยัล
+Varsity Red	แดงวาร์ซิตี้
+Varsity Maize	เหลืองวาร์ซิตี้
+Maize	เหลืองข้าวโพด
+Classic Green	เขียวคลาสสิก
+True Red	แดงแท้
+University Blue	น้ำเงินยูนิเวอร์ซิตี้
+Carolina Blue	ฟ้าแคโรไลนา
+Blue Camo	ลายพรางน้ำเงิน
+Brown Camo	ลายพรางน้ำตาล
+Green Camo	ลายพรางเขียว
+Gray Camo	ลายพรางเทา
+Olive Camo	ลายพรางเขียวมะกอก
+Red Camo	ลายพรางแดง
+Original Camo	ลายพรางดั้งเดิม
+Blue Checkerboard	ตารางหมากรุกน้ำเงิน
+Red Checkerboard	ตารางหมากรุกแดง
+Checkerboard	ตารางหมากรุก
+Checkered	ลายตาราง
+Chocolate	ช็อกโกแลต
+Clear	ใส
+Cobalt	โคบอลต์
+Cobalt Blue	น้ำเงินโคบอลต์
+Coco	โกโก้
+Cocoa Bean	เมล็ดโกโก้
+Color	สี
+Denim	เดนิม
+Diablo	เดียโบล
+Distressed	ฟอกขาด
+Ecru	ครีม
+Fila Ecru	ครีม Fila
+Fila Red	แดง Fila
+E Navy	กรมท่า E
+E. Navy	กรมท่า E
+Faded	สีซีด
+Faded Blue	น้ำเงินซีด
+Graphite	กราไฟต์
+Lt Graphite	กราไฟต์อ่อน
+Gray Heather	เทาท็อปดราย
+Heather	ท็อปดราย
+Heather Gray	เทาท็อปดราย
+Indigo	คราม
+Ivory	งาช้าง
+Khaki	กากี
+Midnight	มิดไนต์
+Midnight Navy	กรมท่ามิดไนต์
+Mid Navy	กรมท่ากลาง
+Mustard	มัสตาร์ด
+Natural	สีธรรมชาติ
+Off White	ขาวนวล
+Plaid	ลายสก๊อต
+Rose	กุหลาบ
+Sand	ทราย
+Sandstone	หินทราย
+Sky	ฟ้าคราม
+Smoke Green	เขียวควัน
+Tinted	ย้อมสี
+Zebra	ม้าลาย
+w/Black Belt	คาดเข็มขัดดำ
+w/White Belt	คาดเข็มขัดขาว
+w/Rasta Laces	เชือกราสต้า

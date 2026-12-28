@@ -11,4 +11,4 @@ mkdir -p "$tk/game_files"
 cp "$xbe" "$tk/game_files/default.xbe"
 # pipeline.py analyze first checks the whole disc; the translation reads only this file.
 python3 "$src/scripts/pipeline-state.py" analyze --toolkit "$tk"
-python3 "$src/scripts/pipeline.py" recomp --toolkit "$tk"
+python3 "$src/scripts/pipeline.py" --toolkit "$tk" recomp
