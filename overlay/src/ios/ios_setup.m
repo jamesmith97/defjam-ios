@@ -19,6 +19,7 @@
 #import "glass.h"
 #include "ios_bridge.h"
 #include "recomp_settings.h"
+#import "support_sheet.h"
 #import "touch_view.h"
 #include "xiso.h"
 
@@ -299,6 +300,27 @@ static void set_title(UIButton *b, NSString *title, CGFloat size, UIColor *color
     return b;
 }
 
+/* The author of the port: support, and where to ask. */
+- (UIView *)credit
+{
+    UIButtonConfiguration *h = glass_button();
+    h.image = symbol(@"heart.fill", 13, [UIColor colorWithRed:1 green:.29 blue:.38 alpha:1]);
+    h.imagePadding = 6;
+    h.contentInsets = NSDirectionalEdgeInsetsMake(6, 14, 6, 14);
+    h.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    UIButton *support = [UIButton buttonWithConfiguration:h primaryAction:nil];
+    set_title(support, @"สนับสนุนผมได้ที่นี่ครับ", 13, UIColor.whiteColor);
+    [support addTarget:self action:@selector(openSupport) forControlEvents:UIControlEventTouchUpInside];
+    UIButton *contact = [UIButton buttonWithConfiguration:UIButtonConfiguration.plainButtonConfiguration primaryAction:nil];
+    set_title(contact, @"ติดต่อสอบถาม · by JPCPhone", 12.5, gold());
+    [contact addTarget:self action:@selector(openContact) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ support, contact ]];
+    row.spacing = 4;
+    row.distribution = UIStackViewDistributionFillProportionally;
+    [row.heightAnchor constraintEqualToConstant:38].active = YES;
+    return row;
+}
+
 /* A line on the panel; returns the label for its value. */
 - (UILabel *)row:(NSString *)name symbol:(NSString *)icon to:(UIStackView *)rows
 {
@@ -382,9 +404,9 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     tools.spacing = 8;
     tools.distribution = UIStackViewDistributionFillEqually;
 
-    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[ chips, title, sub, _primary, tools ]];
+    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[ chips, title, sub, _primary, tools, [self credit] ]];
     column.axis = UILayoutConstraintAxisVertical;
-    column.spacing = 11;
+    column.spacing = 9;
     column.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:column];
 
@@ -596,6 +618,14 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
         [UIAction actionWithTitle:T(@"ตรวจไฟล์อีกครั้ง", @"Check again") image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil
                           handler:^(UIAction *a) { [me check]; }],
     ]];
+}
+
+- (void)openSupport { [self presentViewController:[DJSupport new] animated:YES completion:nil]; }
+
+- (void)openContact
+{
+    [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://www.facebook.com/share/1Er6mhTZPo/?mibextid=wwXIfr"]
+                                     options:@{} completionHandler:nil];
 }
 
 - (void)openPad

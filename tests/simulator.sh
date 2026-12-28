@@ -39,7 +39,7 @@ hash=$(printf XBEH-test | shasum -a 256 | cut -d' ' -f1)
 set=$tk/src/settings
 xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_settings.c" -o "$work/settings.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view}.m "$src"/src/ios/{touch_layout,xiso}.c "$work/settings.o" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet}.m "$src"/src/ios/{touch_layout,xiso}.c "$work/settings.o" \
   -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers \
   -framework QuartzCore -framework CoreGraphics -o "$app/Preview" || exit 1
 codesign -s - "$app"
@@ -50,6 +50,7 @@ start() { xcrun simctl terminate "$dev" $id > /dev/null 2>&1; xcrun simctl launc
 shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null 2>&1; sips -r 270 "$out/$1.png" > /dev/null; }
 start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
+start support; shot support 6
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
 # An image of some other disc is refused and leaves nothing behind.
 python3 "$here/tests/make_iso.py" "$docs/other.iso" other 3

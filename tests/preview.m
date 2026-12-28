@@ -1,11 +1,12 @@
 /*
  * preview.m -- the launcher and the touch pad in a plain app, to look at on a simulator.
- * No SDL and no game code. Launched with "pad" it shows the pad over a gradient; otherwise the
+ * No SDL and no game code. Launched with "pad" it shows the pad over a gradient, with "support" the QR page; otherwise the
  * launcher runs as in the game, on whatever is in Documents.
  */
 #import <UIKit/UIKit.h>
 #include "ios/ios_bridge.h"
 #include "recomp_settings.h"
+#import "ios/support_sheet.h"
 
 /* The settings the launcher offers, as src/hooks/pc_settings_catalog.c lists them. */
 static const char *const k_aspect[] = { "4:3", "stretch", "widescreen (auto)", "16:9", NULL };
@@ -60,6 +61,12 @@ void ios_bridge_pad(const TouchReport *r)
         self.window.rootViewController = root;
         [self.window makeKeyAndVisible];
         ios_touch_attach((__bridge void *)self.window);
+        return;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"support"]) {
+        self.window = [[UIWindow alloc] initWithWindowScene:scene];
+        self.window.rootViewController = [DJSupport new];
+        [self.window makeKeyAndVisible];
         return;
     }
     ios_setup_run();
