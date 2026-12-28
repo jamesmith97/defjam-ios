@@ -169,7 +169,19 @@ static NSString *in_mb(unsigned long long bytes)
 {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.view.backgroundColor = [UIColor colorWithRed:.05 green:.05 blue:.07 alpha:1];
+    /* The launcher's own city, darker, since the words here go all the way across. */
+    self.view.backgroundColor = [UIColor colorWithRed:.02 green:.015 blue:.01 alpha:1];
+    self.view.tintColor = gold();
+    self.view.clipsToBounds = YES;
+    UIImageView *city = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-city.jpg"]];
+    city.contentMode = UIViewContentModeScaleAspectFill;
+    UIView *dark = [UIView new];
+    dark.backgroundColor = [UIColor colorWithWhite:0 alpha:.45];
+    for (UIView *v in @[ city, dark ]) {
+        v.frame = self.view.bounds;
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:v];
+    }
     /* What an interrupted installation left. */
     [NSFileManager.defaultManager removeItemAtPath:partial_folder() error:nil];
 
@@ -252,10 +264,12 @@ static NSString *in_mb(unsigned long long bytes)
     row.alignment = UIStackViewAlignmentCenter;
     row.layoutMarginsRelativeArrangement = YES;
     row.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 16, 0, 14);
-    row.backgroundColor = [UIColor colorWithWhite:1 alpha:.08];
-    row.layer.cornerRadius = 18;
-    [row.heightAnchor constraintEqualToConstant:62].active = YES;
-    return row;
+    UIVisualEffectView *card = glass_pane(20, nil);
+    row.frame = card.contentView.bounds;
+    row.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card.contentView addSubview:row];
+    [card.heightAnchor constraintEqualToConstant:62].active = YES;
+    return card;
 }
 
 - (NSArray<UIView *> *)controlsFor:(NSString *)folder named:(NSString *)name
