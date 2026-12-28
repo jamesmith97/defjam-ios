@@ -14,7 +14,7 @@ cmake -S "$src" -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$b" --target defjam_recomp
 app=$(find "$b" -maxdepth 2 -name DefJam.app | head -1)
 [ -x "$app/DefJam" ] || { echo "no app was built" >&2; exit 1; }
-nm -gU "$app/DefJam" | grep -q ' _vkGetInstanceProcAddr$' || { echo "MoltenVK is not visible to SDL in the app" >&2; exit 1; }
+nm -gU "$app/DefJam" | grep ' _vkGetInstanceProcAddr$' >/dev/null || { echo "MoltenVK is not visible to SDL in the app" >&2; exit 1; }
 work=$(mktemp -d)
 mkdir "$work/Payload"
 cp -R "$app" "$work/Payload/"
