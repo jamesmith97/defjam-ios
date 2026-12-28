@@ -1,12 +1,14 @@
 /*
- * ios_setup.m -- before the game starts: the app's folders, and the player's own game files.
+ * ios_setup.m -- before the game starts: the launcher, the app's folders, and the player's own
+ * game files.
  *
  * Everything lives in the app's Documents folder, which the Files app shows: game/ (the unpacked
- * disc), save/, settings.ini and logs/. When game/default.xbe is missing, a screen asks for the
- * disc image and unpacks it there. The app holds code made from one exact default.xbe, so any
+ * disc), save/, settings.ini and logs/. When game/default.xbe is missing, the launcher asks for
+ * the disc image and unpacks it there. The app holds code made from one exact default.xbe, so any
  * other is refused: the data would not match the code.
  */
 #import <CommonCrypto/CommonDigest.h>
+#import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -14,10 +16,16 @@
 #include <stdatomic.h>
 #include <unistd.h>
 
+#import "glass.h"
 #include "ios_bridge.h"
+#include "recomp_settings.h"
+#import "touch_view.h"
 #include "xiso.h"
 
-static NSString *const kXbeHash = @"31cc0d11f7c656b1a6f337fdf7d9bbaac9df11c324a2fb881f7eb639d4be00c2";
+#ifndef DEFJAM_XBE_SHA256       /* tests/simulator.sh gives a made-up one */
+#define DEFJAM_XBE_SHA256 "31cc0d11f7c656b1a6f337fdf7d9bbaac9df11c324a2fb881f7eb639d4be00c2"
+#endif
+static NSString *const kXbeHash = @DEFJAM_XBE_SHA256;
 
 static NSString *T(NSString *thai, NSString *english)
 {
@@ -99,103 +107,525 @@ static NSString *find_iso(void)
     return nil;
 }
 
-/* ── The screen ────────────────────────────────────────────────────────── */
+/* What the panel says about the game and the phone. */
+static NSUInteger game_file_count(void)
+{
+    NSString *game = [documents() stringByAppendingPathComponent:@"game"], *name;
+    NSDirectoryEnumerator *all = [NSFileManager.defaultManager enumeratorAtPath:game];
+    NSUInteger n = 0;
+    while ((name = all.nextObject))
+        n += [all.fileAttributes.fileType isEqualToString:NSFileTypeRegular];
+    return n;
+}
 
-@interface DJSetup : UIViewController <UIDocumentPickerDelegate>
-@property (atomic) BOOL finished;
+static BOOL has_saves(void)
+{
+    NSString *save = [documents() stringByAppendingPathComponent:@"save/UserData"], *name;
+    NSDirectoryEnumerator *all = [NSFileManager.defaultManager enumeratorAtPath:save];
+    while ((name = all.nextObject))
+        if ([all.fileAttributes.fileType isEqualToString:NSFileTypeRegular])
+            return YES;
+    return NO;
+}
+
+/* ── Settings before the game: the same settings.ini its own screen edits ── */
+
+typedef struct { const char *key; const char *thai, *english; } Choice;
+
+static const Choice k_choices[] = {
+    { "aspect", "สัดส่วนภาพ", "Picture shape" },
+    { "render_scale", "ความละเอียด", "Resolution" },
+    { "msaa", "ลบรอยหยัก", "Anti-aliasing" },
+    { "anisotropy", "ความคมพื้นผิว", "Texture detail" },
+    { "filter", "การขยายภาพ", "Scaling" },
+};
+
+static NSString *value_name(const RecompSetting *s, int value)
+{
+    if (s->type == RECOMP_SETTING_INT)          /* render_scale: the game draws 480 lines */
+        return [NSString stringWithFormat:@"%dx (%dp)", value, value * 480];
+    return @(s->choices[value]);
+}
+
+/* ── The size of the touch buttons, tried on the pad itself ────────────── */
+
+@interface DJPadPage : UIViewController
 @end
 
-@implementation DJSetup {
-    UILabel *_status;
-    UIProgressView *_bar;
-    UIButton *_pick, *_again, *_cancel;
-    BOOL _working;
-    atomic_int _stop, _permille;
+@implementation DJPadPage {
+    DJTouchView *_pad;
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 - (BOOL)prefersStatusBarHidden { return YES; }
-- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 
-- (UIButton *)button:(NSString *)title action:(SEL)action main:(BOOL)main
+- (UISegmentedControl *)choices:(NSArray<NSString *> *)names values:(NSArray<NSNumber *> *)values key:(NSString *)key
 {
-    UIButtonConfiguration *c = main ? UIButtonConfiguration.filledButtonConfiguration
-                                    : UIButtonConfiguration.grayButtonConfiguration;
-    c.title = title;
-    c.buttonSize = UIButtonConfigurationSizeLarge;
-    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
-    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return b;
+    UISegmentedControl *c = [[UISegmentedControl alloc] initWithItems:names];
+    double now = [NSUserDefaults.standardUserDefaults doubleForKey:key] ?: 1;
+    __weak DJPadPage *page = self;
+
+    for (NSUInteger i = 0; i < values.count; i++)
+        if (fabs(values[i].doubleValue - now) < .01)
+            c.selectedSegmentIndex = i;
+    [c addAction:[UIAction actionWithHandler:^(UIAction *a) {
+        UISegmentedControl *from = a.sender;
+        [NSUserDefaults.standardUserDefaults setDouble:values[from.selectedSegmentIndex].doubleValue forKey:key];
+        DJPadPage *p = page;
+        if (p) [p->_pad setNeedsLayout];
+    }] forControlEvents:UIControlEventValueChanged];
+    return c;
 }
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.view.backgroundColor = [UIColor colorWithRed:.06 green:.06 blue:.07 alpha:1];
-    self.view.tintColor = [UIColor colorWithRed:.8 green:.13 blue:.12 alpha:1];
-
+    self.view.backgroundColor = [UIColor colorWithWhite:.12 alpha:1];
+    _pad = [[DJTouchView alloc] initWithFrame:self.view.bounds];
+    [self.view addSubview:_pad];
     UILabel *title = [UILabel new];
-    title.text = @"Def Jam: Fight for NY";
-    title.font = [UIFont systemFontOfSize:28 weight:UIFontWeightHeavy];
-    UILabel *help = [UILabel new];
-    help.numberOfLines = 0;
-    help.textColor = UIColor.secondaryLabelColor;
-    help.font = [UIFont systemFontOfSize:15];
-    help.text = T(@"แอปนี้ไม่มีไฟล์เกมมาด้วย ให้เลือกไฟล์ ISO ของแผ่น Xbox รุ่น USA ที่เป็นของคุณ แล้วแอปจะแตกไฟล์ให้ (ใช้พื้นที่ประมาณ 3 GB)\n"
-                  @"หรือวางโฟลเดอร์เกมที่แตกแล้วชื่อ game ไว้ในโฟลเดอร์ Def Jam ในแอปไฟล์ แล้วแตะ “ตรวจอีกครั้ง”",
-                  @"The game's own files are not in this app. Choose the disc image (ISO) of your own USA Xbox copy and it will be unpacked here (about 3 GB).\n"
-                  @"Or put an unpacked copy, in a folder named game, in the Def Jam folder in the Files app and tap Check again.");
-    _status = [UILabel new];
-    _status.numberOfLines = 0;
-    _status.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
-    _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    _pick = [self button:T(@"เลือกไฟล์ ISO", @"Choose ISO") action:@selector(pick) main:YES];
-    _pick.accessibilityIdentifier = @"pick";
-    _again = [self button:T(@"ตรวจอีกครั้ง", @"Check again") action:@selector(check) main:NO];
-    _cancel = [self button:T(@"หยุด", @"Stop") action:@selector(stop) main:NO];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ _pick, _again, _cancel ]];
-    row.spacing = 12;
-    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[ title, help, _bar, _status, row ]];
+    title.text = T(@"ปุ่มบนจอ", @"Touch buttons");
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    UILabel *note = [UILabel new];
+    note.text = T(@"ซ่อนเองเมื่อต่อจอย", @"Hidden while a controller is connected");
+    note.font = [UIFont systemFontOfSize:12];
+    note.textColor = UIColor.secondaryLabelColor;
+    __weak DJPadPage *page = self;
+    UIButton *done = [UIButton buttonWithConfiguration:glass_button() primaryAction:
+        [UIAction actionWithTitle:T(@"เสร็จ", @"Done") image:nil identifier:nil
+                          handler:^(UIAction *a) { [page dismissViewControllerAnimated:YES completion:nil]; }]];
+    done.accessibilityIdentifier = @"done";
+    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[
+        title, note,
+        [self choices:@[ T(@"เล็ก", @"Small"), T(@"ปกติ", @"Normal"), T(@"ใหญ่", @"Large") ] values:@[ @.82, @1, @1.06 ] key:kTouchSize],
+        [self choices:@[ T(@"จาง", @"Faint"), T(@"กลาง", @"Medium"), T(@"ชัด", @"Clear") ] values:@[ @.4, @.7, @1 ] key:kTouchOpacity],
+        done ]];
     all.axis = UILayoutConstraintAxisVertical;
-    all.alignment = UIStackViewAlignmentLeading;
-    all.spacing = 16;
+    all.alignment = UIStackViewAlignmentCenter;
+    all.spacing = 10;
     all.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:all];
-    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
-    NSLayoutConstraint *wide = [all.widthAnchor constraintEqualToAnchor:g.widthAnchor constant:-48];
-    wide.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
-        [all.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],
-        [all.centerYAnchor constraintEqualToAnchor:g.centerYAnchor],
-        [all.widthAnchor constraintLessThanOrEqualToConstant:680], wide,
-        [_bar.widthAnchor constraintEqualToAnchor:all.widthAnchor],
+        [all.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [all.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-6],
     ]];
-    [self show:@"" working:NO];
 }
 
-- (void)show:(NSString *)text working:(BOOL)working
+@end
+
+/* ── The launcher ──────────────────────────────────────────────────────── */
+
+typedef NS_ENUM(NSInteger, DJState) { DJMissing, DJWorking, DJReady, DJStarting };
+
+static UIColor *gold(void) { return [UIColor colorWithRed:.945 green:.753 blue:.298 alpha:1]; }
+
+static UILabel *label(CGFloat size, UIFontWeight weight, UIColor *color)
 {
-    _working = working;
-    _status.text = text;
-    _bar.hidden = _cancel.hidden = !working;
-    _pick.hidden = _again.hidden = working;
+    UILabel *l = [UILabel new];
+    l.font = [UIFont systemFontOfSize:size weight:weight];
+    l.textColor = color;
+    l.adjustsFontSizeToFitWidth = YES;
+    l.minimumScaleFactor = .7;
+    return l;
+}
+
+static UIImage *symbol(NSString *name, CGFloat size, UIColor *color)
+{
+    UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightSemibold];
+    return [[UIImage systemImageNamed:name withConfiguration:c] imageWithTintColor:color
+                                                                     renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+static void set_title(UIButton *b, NSString *title, CGFloat size, UIColor *color)
+{
+    UIButtonConfiguration *c = b.configuration;
+    c.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName: [UIFont systemFontOfSize:size weight:UIFontWeightSemibold], NSForegroundColorAttributeName: color }];
+    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    b.configuration = c;
+}
+
+@interface DJLauncher : UIViewController <UIDocumentPickerDelegate>
+@property (atomic) BOOL finished;
+@end
+
+@implementation DJLauncher {
+    UIImageView *_city;
+    NSArray<CAGradientLayer *> *_shades;
+    UIView *_badge;
+    UIImageView *_badgeIcon;
+    UILabel *_status, *_detail, *_xbe, *_files, *_saves, *_picture, *_controller, *_room;
+    UIProgressView *_bar;
+    UIButton *_primary, *_settings;
+    NSArray<UIButton *> *_tools;
+    DJState _state;
+    atomic_int _stop, _permille;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+
+- (UIView *)chip:(NSString *)text color:(UIColor *)color
+{
+    UILabel *l = label(12, UIFontWeightSemibold, color);
+    UIVisualEffectView *v = glass_pane(-1, nil);
+    l.text = text;
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    [v.contentView addSubview:l];
+    [NSLayoutConstraint activateConstraints:@[
+        [v.heightAnchor constraintEqualToConstant:32],
+        [l.leadingAnchor constraintEqualToAnchor:v.contentView.leadingAnchor constant:12],
+        [l.trailingAnchor constraintEqualToAnchor:v.contentView.trailingAnchor constant:-12],
+        [l.centerYAnchor constraintEqualToAnchor:v.contentView.centerYAnchor],
+    ]];
+    return v;
+}
+
+- (UIButton *)tool:(NSString *)title symbol:(NSString *)name action:(SEL)action
+{
+    UIButtonConfiguration *c = glass_button();
+    c.image = symbol(name, 15, gold());
+    c.imagePlacement = NSDirectionalRectEdgeTop;
+    c.imagePadding = 4;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(6, 4, 6, 4);
+    c.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    c.background.cornerRadius = 20;
+    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    set_title(b, title, 11.5, UIColor.whiteColor);
+    if (action)
+        [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+/* A line on the panel; returns the label for its value. */
+- (UILabel *)row:(NSString *)name symbol:(NSString *)icon to:(UIStackView *)rows
+{
+    UIView *line = [UIView new];
+    line.backgroundColor = [UIColor colorWithWhite:1 alpha:.12];
+    [line.heightAnchor constraintEqualToConstant:.5].active = YES;
+    UIImageView *i = [[UIImageView alloc] initWithImage:symbol(icon, 12, gold())];
+    i.contentMode = UIViewContentModeCenter;
+    [i.widthAnchor constraintEqualToConstant:20].active = YES;
+    UILabel *title = label(13, UIFontWeightRegular, [UIColor colorWithWhite:.84 alpha:1]);
+    title.text = name;
+    [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *value = label(13, UIFontWeightSemibold, UIColor.whiteColor);
+    value.textAlignment = NSTextAlignmentRight;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ i, title, value ]];
+    row.spacing = 8;
+    [row.heightAnchor constraintEqualToConstant:29].active = YES;
+    [rows addArrangedSubview:line];
+    [rows addArrangedSubview:row];
+    return value;
+}
+
+static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alphas)
+{
+    CAGradientLayer *g = [CAGradientLayer layer];
+    NSMutableArray *colors = [NSMutableArray array];
+    for (NSNumber *a in alphas)
+        [colors addObject:(id)[UIColor colorWithWhite:0 alpha:a.doubleValue].CGColor];
+    g.colors = colors;
+    g.startPoint = from;
+    g.endPoint = to;
+    return g;
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.view.backgroundColor = [UIColor colorWithRed:.02 green:.015 blue:.01 alpha:1];
+    self.view.tintColor = gold();
+    self.view.clipsToBounds = YES;
+    _city = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-city.jpg"]];
+    _city.contentMode = UIViewContentModeScaleAspectFill;
+    [self.view addSubview:_city];
+    _shades = @[ shade(CGPointMake(0, .5), CGPointMake(.78, .5), @[ @.85, @.45, @0 ]),
+                 shade(CGPointMake(.5, 1), CGPointMake(.5, .5), @[ @.65, @0 ]) ];
+    for (CAGradientLayer *g in _shades)
+        [self.view.layer addSublayer:g];
+
+    /* On the left: the game, and what to do. */
+    NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+    UIStackView *chips = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self chip:[@"BUILD " stringByAppendingString:build ?: @"?"] color:gold()],
+        [self chip:T(@"Xbox · รุ่น USA", @"Xbox · USA") color:UIColor.whiteColor], [UIView new] ]];
+    chips.spacing = 8;
+    UIImageView *title = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-title.png"]];
+    title.contentMode = UIViewContentModeScaleAspectFit;
+    title.isAccessibilityElement = YES;
+    title.accessibilityLabel = @"Def Jam: Fight for NY";
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    UILabel *sub = label(12, UIFontWeightRegular, [UIColor colorWithWhite:.8 alpha:1]);
+    sub.text = @"Xbox · iOS Native Port · Fan Recomp";
+
+    UIButtonConfiguration *play = UIButtonConfiguration.filledButtonConfiguration;
+    play.baseBackgroundColor = gold();
+    play.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    play.imagePadding = 10;
+    _primary = [UIButton buttonWithConfiguration:play primaryAction:nil];
+    _primary.accessibilityIdentifier = @"primary";
+    [_primary addTarget:self action:@selector(primaryTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    _settings = [self tool:T(@"ตั้งค่า", @"Settings") symbol:@"slider.horizontal.3" action:nil];
+    _settings.showsMenuAsPrimaryAction = YES;
+    UIButton *files = [self tool:T(@"ไฟล์เกม", @"Files") symbol:@"folder" action:nil];
+    files.showsMenuAsPrimaryAction = YES;
+    files.menu = [self filesMenu];
+    _tools = @[ _settings, files,
+        [self tool:T(@"ปุ่มควบคุม", @"Controls") symbol:@"gamecontroller" action:@selector(openPad)],
+        [self tool:T(@"แจ้งบัค", @"Report") symbol:@"exclamationmark.bubble" action:@selector(shareLog:)] ];
+    UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:_tools];
+    tools.spacing = 8;
+    tools.distribution = UIStackViewDistributionFillEqually;
+
+    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[ chips, title, sub, _primary, tools ]];
+    column.axis = UILayoutConstraintAxisVertical;
+    column.spacing = 11;
+    column.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:column];
+
+    /* On the right: how the game's files and the phone are doing. */
+    UIVisualEffectView *panel = glass_pane(28, [UIColor colorWithRed:.05 green:.04 blue:.02 alpha:.6]);
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:panel];
+    _badge = [UIView new];
+    _badge.layer.cornerRadius = 21;
+    _badgeIcon = [UIImageView new];
+    _badgeIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    [_badge addSubview:_badgeIcon];
+    _status = label(16, UIFontWeightSemibold, UIColor.whiteColor);
+    _detail = label(12, UIFontWeightRegular, [UIColor colorWithWhite:.8 alpha:1]);
+    _detail.numberOfLines = 3;
+    UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[ _status, _detail ]];
+    texts.axis = UILayoutConstraintAxisVertical;
+    texts.spacing = 2;
+    UIStackView *state = [[UIStackView alloc] initWithArrangedSubviews:@[ _badge, texts ]];
+    state.spacing = 12;
+    state.alignment = UIStackViewAlignmentCenter;
+    _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    UIStackView *rows = [[UIStackView alloc] initWithArrangedSubviews:@[ state, _bar ]];
+    rows.axis = UILayoutConstraintAxisVertical;
+    rows.translatesAutoresizingMaskIntoConstraints = NO;
+    [rows setCustomSpacing:4 afterView:state];
+    [rows setCustomSpacing:6 afterView:_bar];
+    _xbe = [self row:@"default.xbe" symbol:@"cpu" to:rows];
+    _files = [self row:T(@"ไฟล์เกม", @"Game files") symbol:@"folder" to:rows];
+    _saves = [self row:T(@"เซฟเกม", @"Saves") symbol:@"internaldrive" to:rows];
+    _picture = [self row:T(@"ความละเอียด", @"Resolution") symbol:@"sparkles.tv" to:rows];
+    _controller = [self row:T(@"จอย", @"Controller") symbol:@"gamecontroller" to:rows];
+    _room = [self row:T(@"พื้นที่ว่าง", @"Free space") symbol:@"externaldrive" to:rows];
+    [panel.contentView addSubview:rows];
+
+    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *width = [column.widthAnchor constraintEqualToConstant:372];
+    width.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *panelWidth = [panel.widthAnchor constraintEqualToConstant:290];
+    panelWidth.priority = UILayoutPriorityDefaultHigh + 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [column.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:16],
+        [column.centerYAnchor constraintEqualToAnchor:g.centerYAnchor], width,
+        [title.heightAnchor constraintEqualToAnchor:title.widthAnchor multiplier:182.0 / 1020],
+        [_primary.heightAnchor constraintEqualToConstant:58],
+        [tools.heightAnchor constraintEqualToConstant:60],
+        [panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:column.trailingAnchor constant:16],
+        [panel.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16],
+        [panel.centerYAnchor constraintEqualToAnchor:g.centerYAnchor], panelWidth,
+        [panel.widthAnchor constraintGreaterThanOrEqualToConstant:250],
+        [rows.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:16],
+        [rows.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-16],
+        [rows.topAnchor constraintEqualToAnchor:panel.topAnchor constant:12],
+        [rows.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-12],
+        [_badge.widthAnchor constraintEqualToConstant:42],
+        [_badge.heightAnchor constraintEqualToConstant:42],
+        [_badgeIcon.centerXAnchor constraintEqualToAnchor:_badge.centerXAnchor],
+        [_badgeIcon.centerYAnchor constraintEqualToAnchor:_badge.centerYAnchor],
+        [state.heightAnchor constraintGreaterThanOrEqualToConstant:56],
+    ]];
+
+    pc_settings_open([documents() stringByAppendingPathComponent:@"settings.ini"].fileSystemRepresentation);
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    /* The player may have been in Files meanwhile, putting the disc image in. */
+    [nc addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    for (NSNotificationName n in @[ GCControllerDidConnectNotification, GCControllerDidDisconnectNotification ])
+        [nc addObserver:self selector:@selector(showPhone) name:n object:nil];
+    [self check];
+}
+
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    _city.frame = self.view.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CAGradientLayer *g in _shades)
+        g.frame = self.view.bounds;
+    [CATransaction commit];
+}
+
+/* ── What it shows ── */
+
+- (void)showPhone
+{
+    const RecompSetting *scale = recomp_settings_find("display", "render_scale");
+    uint64_t room = 0;
+    NSNumber *n = nil;
+
+    if ([[NSURL fileURLWithPath:documents()] getResourceValue:&n forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil])
+        room = n.unsignedLongLongValue;
+    _room.text = room ? [NSByteCountFormatter stringFromByteCount:(long long)room countStyle:NSByteCountFormatterCountStyleFile] : @"–";
+    _saves.text = has_saves() ? T(@"มีเซฟ", @"Yes") : T(@"ยังไม่มี", @"None yet");
+    _picture.text = scale ? value_name(scale, scale->stored) : @"–";
+    BOOL pad = NO;
+    for (GCController *c in GCController.controllers)
+        pad |= c.extendedGamepad != nil;
+    _controller.text = pad ? T(@"เชื่อมต่อแล้ว", @"Connected") : T(@"ไม่ได้เชื่อมต่อ", @"Not connected");
+    _settings.menu = [self settingsMenu];
+}
+
+- (void)show:(DJState)state title:(NSString *)title detail:(NSString *)detail
+{
+    static NSString *const icon[] = { @"arrow.down.doc.fill", @"hourglass", @"checkmark", @"hourglass" };
+    UIColor *green = [UIColor colorWithRed:.3 green:.85 blue:.53 alpha:1];
+    UIColor *tint = state == DJReady ? green : gold(), *ink = [UIColor colorWithRed:.09 green:.07 blue:.04 alpha:1];
+    UIButtonConfiguration *c = _primary.configuration;
+
+    _state = state;
+    _status.text = title;
+    _detail.text = detail;
+    _badge.backgroundColor = [tint colorWithAlphaComponent:.2];
+    _badgeIcon.image = symbol(icon[state], 18, tint);
+    _bar.hidden = state != DJWorking;
+    c.image = symbol(state == DJMissing ? @"opticaldisc" : state == DJWorking ? @"stop.fill" : @"play.fill", 17, ink);
+    _primary.configuration = c;
+    set_title(_primary, state == DJMissing ? T(@"เลือกไฟล์ ISO", @"Choose ISO") : state == DJWorking ? T(@"หยุด", @"Stop")
+              : state == DJReady ? T(@"เล่นเกม", @"Play") : T(@"กำลังเปิดเกม…", @"Starting…"), 19, ink);
+    _primary.userInteractionEnabled = state != DJStarting;
+    for (UIButton *b in _tools)
+        b.enabled = state == DJMissing || state == DJReady;
+    _xbe.text = state == DJReady || state == DJStarting ? T(@"ถูกต้อง", @"Correct") : @"–";
+    if (state != DJStarting)
+        _files.text = state == DJReady ? [NSString stringWithFormat:T(@"%lu ไฟล์", @"%lu files"), (unsigned long)game_file_count()] : @"–";
+    [self showPhone];
 }
 
 - (void)check
 {
+    /* 118 files are on the disc; a copy through the Files app may still be under way. */
     if (find_game()) {
-        self.finished = YES;
+        BOOL whole = game_file_count() >= 118;
+        [self show:DJReady title:whole ? T(@"พร้อมเล่น", @"Ready to play") : T(@"ไฟล์เกมอาจไม่ครบ", @"Files may be missing")
+            detail:whole ? T(@"ไฟล์เกมครบแล้ว", @"All game files are here") : T(@"แผ่นเกมมี 118 ไฟล์", @"The disc has 118 files")];
         return;
     }
     NSString *iso = find_iso();
     if (iso)
         [self unpack:[NSURL fileURLWithPath:iso] own:YES];
     else if ([NSFileManager.defaultManager fileExistsAtPath:[documents() stringByAppendingPathComponent:@"game/default.xbe"]])
-        [self show:T(@"default.xbe ในโฟลเดอร์ game ไม่ใช่รุ่น USA ที่แอปนี้ใช้ หรือคัดลอกมายังไม่ครบ",
-                     @"The default.xbe in the game folder is not the USA version this app needs, or is still being copied.") working:NO];
+        [self show:DJMissing title:T(@"ไฟล์เกมไม่ตรงรุ่น", @"Wrong game files")
+            detail:T(@"default.xbe ไม่ใช่รุ่น USA หรือยังคัดลอกไม่เสร็จ", @"default.xbe is not the USA version, or is still being copied")];
     else
-        [self show:T(@"ยังไม่พบไฟล์เกม", @"No game files found yet.") working:NO];
+        [self show:DJMissing title:T(@"ยังไม่มีไฟล์เกม", @"No game files yet")
+            detail:T(@"เลือกไฟล์ ISO ของแผ่น Xbox รุ่น USA ใช้พื้นที่ราว 3 GB", @"Choose the ISO of your USA Xbox disc (about 3 GB)")];
+}
+
+- (void)becameActive
+{
+    if (_state == DJMissing && !self.presentedViewController)
+        [self check];
+}
+
+/* ── What its buttons do ── */
+
+- (void)primaryTapped
+{
+    if (_state == DJMissing)
+        [self pick];
+    else if (_state == DJWorking)
+        atomic_store(&_stop, 1);
+    else if (_state == DJReady) {
+        [self show:DJStarting title:T(@"กำลังเปิดเกม", @"Starting the game") detail:T(@"รอสักครู่", @"One moment")];
+        self.finished = YES;
+    }
+}
+
+- (UIMenu *)settingsMenu
+{
+    NSMutableArray<UIMenuElement *> *all = [NSMutableArray array];
+    __weak DJLauncher *me = self;
+
+    for (size_t i = 0; i < sizeof k_choices / sizeof *k_choices; i++) {
+        const char *key = k_choices[i].key;
+        const RecompSetting *s = recomp_settings_find("display", key);
+        NSMutableArray<UIAction *> *values = [NSMutableArray array];
+        if (!s || (s->type != RECOMP_SETTING_INT && s->type != RECOMP_SETTING_ENUM))
+            continue;
+        for (int v = s->type == RECOMP_SETTING_INT ? s->min : 0; s->type == RECOMP_SETTING_INT ? v <= s->max : s->choices[v] != NULL; v++) {
+            UIAction *a = [UIAction actionWithTitle:value_name(s, v) image:nil identifier:nil handler:^(UIAction *x) {
+                recomp_settings_set("display", key, v);
+                pc_settings_save();
+                [me showPhone];
+            }];
+            a.state = v == s->stored ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [values addObject:a];
+        }
+        UIMenu *m = [UIMenu menuWithTitle:T(@(k_choices[i].thai), @(k_choices[i].english)) children:values];
+        m.subtitle = value_name(s, s->stored);
+        [all addObject:m];
+    }
+    return [UIMenu menuWithTitle:T(@"ตั้งค่าเพิ่มเติมได้ในเกม แตะปุ่มเฟือง", @"More settings are in the game: tap the gear") children:all];
+}
+
+- (UIMenu *)filesMenu
+{
+    __weak DJLauncher *me = self;
+    return [UIMenu menuWithTitle:@"" children:@[
+        [UIAction actionWithTitle:T(@"เปิดในแอปไฟล์", @"Open in Files") image:[UIImage systemImageNamed:@"folder"] identifier:nil
+                          handler:^(UIAction *a) {
+            NSURL *u = [NSURL URLWithString:[@"shareddocuments://" stringByAppendingString:
+                [documents() stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet]]];
+            if (u) [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];
+        }],
+        [UIAction actionWithTitle:T(@"เลือกไฟล์ ISO", @"Choose ISO") image:[UIImage systemImageNamed:@"opticaldisc"] identifier:nil
+                          handler:^(UIAction *a) { [me pick]; }],
+        [UIAction actionWithTitle:T(@"ตรวจไฟล์อีกครั้ง", @"Check again") image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil
+                          handler:^(UIAction *a) { [me check]; }],
+    ]];
+}
+
+- (void)openPad
+{
+    DJPadPage *p = [DJPadPage new];
+    p.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+/* The last run's log, to wherever the player sends it. */
+- (void)shareLog:(UIButton *)from
+{
+    NSString *dir = [documents() stringByAppendingPathComponent:@"logs"];
+    NSArray<NSString *> *names = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]
+                                  sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray<NSURL *> *items = [NSMutableArray array];
+    for (NSString *n in names.reverseObjectEnumerator)
+        if ([n hasPrefix:@"run-"] && items.count < 2)
+            [items addObject:[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:n]]];
+    if (!items.count) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"ยังไม่มี log", @"No log yet")
+            message:T(@"เปิดเกมก่อนหนึ่งครั้ง แล้วกลับมาส่ง log ที่นี่", @"Start the game once, then come back to send its log.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:T(@"ตกลง", @"OK") style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    UIActivityViewController *s = [[UIActivityViewController alloc] initWithActivityItems:items applicationActivities:nil];
+    s.popoverPresentationController.sourceView = from;
+    [self presentViewController:s animated:YES completion:nil];
 }
 
 - (void)pick
@@ -212,21 +642,21 @@ static NSString *find_iso(void)
         [self unpack:urls.firstObject own:NO];
 }
 
-- (void)stop { atomic_store(&_stop, 1); }
+/* ── Unpacking ── */
 
 static int progress(uint64_t done, uint64_t total, void *user)
 {
-    DJSetup *self = (__bridge DJSetup *)user;
+    DJLauncher *self = (__bridge DJLauncher *)user;
     int now = total ? (int)(done * 1000 / total) : 0;
 
     if (atomic_exchange(&self->_permille, now) != now) {
-        NSString *text = [NSString stringWithFormat:T(@"กำลังแตกไฟล์เกม %.1f%% (%.2f / %.2f GB) เปิดแอปค้างไว้",
-                                                      @"Unpacking the game: %.1f%% (%.2f of %.2f GB). Keep the app open."),
+        NSString *text = [NSString stringWithFormat:T(@"%.1f%% · %.2f จาก %.2f GB เปิดแอปค้างไว้",
+                                                      @"%.1f%% · %.2f of %.2f GB. Keep the app open."),
                                                     now / 10.0, done / 1e9, total / 1e9];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self->_working) return;
+            if (self->_state != DJWorking) return;
             self->_bar.progress = now / 1000.0f;
-            self->_status.text = text;
+            self->_detail.text = text;
         });
     }
     return !atomic_load(&self->_stop);
@@ -235,12 +665,12 @@ static int progress(uint64_t done, uint64_t total, void *user)
 /* own: the image is in the app's Documents, where it takes the space twice. */
 - (void)unpack:(NSURL *)url own:(BOOL)own
 {
-    if (_working)
+    if (_state == DJWorking)
         return;
     atomic_store(&_stop, 0);
     atomic_store(&_permille, -1);
     _bar.progress = 0;
-    [self show:T(@"กำลังเปิดไฟล์…", @"Opening the file…") working:YES];
+    [self show:DJWorking title:T(@"กำลังแตกไฟล์เกม", @"Unpacking the game") detail:T(@"กำลังเปิดไฟล์…", @"Opening the file…")];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL scoped = [url startAccessingSecurityScopedResource];
         __block NSString *problem = nil;
@@ -253,12 +683,14 @@ static int progress(uint64_t done, uint64_t total, void *user)
         if (error)
             problem = error.localizedDescription;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (problem)
-                [self show:problem working:NO];
-            else if (own)
+            if (problem) {
+                [self show:DJMissing title:T(@"แตกไฟล์เกมไม่สำเร็จ", @"The game was not unpacked") detail:problem];
+                return;
+            }
+            [self show:DJMissing title:@"" detail:@""];
+            [self check];
+            if (own)
                 [self offerToDelete:url];
-            else
-                self.finished = YES;
         });
     });
 }
@@ -323,12 +755,11 @@ static int progress(uint64_t done, uint64_t total, void *user)
         alertControllerWithTitle:T(@"แตกไฟล์เกมเสร็จแล้ว", @"The game is unpacked")
                          message:T(@"ไม่ต้องใช้ไฟล์ ISO ในแอปนี้แล้ว จะลบเพื่อคืนพื้นที่ไหม", @"The ISO in this app is no longer needed. Delete it to free the space?")
                   preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:T(@"เก็บไว้", @"Keep") style:UIAlertActionStyleCancel
-                                        handler:^(UIAlertAction *x) { self.finished = YES; }]];
+    [a addAction:[UIAlertAction actionWithTitle:T(@"เก็บไว้", @"Keep") style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:T(@"ลบ ISO", @"Delete ISO") style:UIAlertActionStyleDestructive
                                         handler:^(UIAlertAction *x) {
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
-        self.finished = YES;
+        [self showPhone];
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -349,32 +780,43 @@ static void prune_logs(void)
         [fm removeItemAtPath:[dir stringByAppendingPathComponent:names[i]] error:nil];
 }
 
+static UIWindow *s_window;
+
 void ios_setup_run(void)
 {
+    DJLauncher *launcher;
+
     @autoreleasepool {
         NSString *docs = documents();
         [NSFileManager.defaultManager createDirectoryAtPath:docs withIntermediateDirectories:YES attributes:nil error:nil];
         chdir(docs.fileSystemRepresentation);
         setenv("DEFJAM_DATA", docs.fileSystemRepresentation, 1);
         prune_logs();
-        if (find_game())
-            return;
+        for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+            if ([s isKindOfClass:UIWindowScene.class])
+                s_window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)s];
+        if (!s_window)
+            s_window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        launcher = [DJLauncher new];
+        s_window.rootViewController = launcher;
+        s_window.windowLevel = UIWindowLevelNormal + 2;     /* above SDL's launch window */
+        [s_window makeKeyAndVisible];
+        UIApplication.sharedApplication.idleTimerDisabled = YES;
     }
-    UIWindow *window = nil;
-    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-        if ([s isKindOfClass:UIWindowScene.class])
-            window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)s];
-    if (!window)
-        window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    DJSetup *setup = [DJSetup new];
-    window.rootViewController = setup;
-    window.windowLevel = UIWindowLevelNormal + 2;       /* above SDL's launch window */
-    [window makeKeyAndVisible];
-    UIApplication.sharedApplication.idleTimerDisabled = YES;
-    [setup check];
-    while (!setup.finished)
+    while (!launcher.finished)
         @autoreleasepool {
             [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
         }
-    window.hidden = YES;
+}
+
+void ios_setup_dismiss(void)
+{
+    UIWindow *window = s_window;
+
+    s_window = nil;
+    if (!window)
+        return;
+    window.userInteractionEnabled = NO;
+    [UIView animateWithDuration:.4 delay:.6 options:0 animations:^{ window.alpha = 0; }
+                     completion:^(BOOL done) { window.hidden = YES; window.rootViewController = nil; }];
 }

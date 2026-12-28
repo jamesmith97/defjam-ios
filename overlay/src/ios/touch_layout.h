@@ -37,8 +37,9 @@ typedef struct {
     int16_t lx, ly, rx, ry;     /* up and right are positive */
 } TouchReport;
 
-/* Place the controls for a screen of w x h points with these safe-area insets. */
-void touch_layout(TouchPad *pad, float w, float h, float left, float right, float bottom);
+/* Place the controls for a screen of w x h points with these safe-area insets. size: 1 is the
+ * normal size, and it is held to what fits (0.8 to 1.06). */
+void touch_layout(TouchPad *pad, float w, float h, float left, float right, float bottom, float size);
 /* The control at a point (its touch area is larger than its picture), or -1. */
 int  touch_hit(const TouchPad *pad, float x, float y);
 /* Returns the control the finger landed on, or -1. */

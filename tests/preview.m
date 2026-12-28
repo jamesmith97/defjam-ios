@@ -1,10 +1,29 @@
 /*
- * preview.m -- the setup screen and the touch pad in a plain app, to look at on a simulator.
+ * preview.m -- the launcher and the touch pad in a plain app, to look at on a simulator.
  * No SDL and no game code. Launched with "pad" it shows the pad over a gradient; otherwise the
- * setup screen runs as in the game, on whatever is in Documents.
+ * launcher runs as in the game, on whatever is in Documents.
  */
 #import <UIKit/UIKit.h>
 #include "ios/ios_bridge.h"
+#include "recomp_settings.h"
+
+/* The settings the launcher offers, as src/hooks/pc_settings_catalog.c lists them. */
+static const char *const k_aspect[] = { "4:3", "stretch", "widescreen (auto)", "16:9", NULL };
+static const char *const k_msaa[] = { "off", "2x", "4x", "8x", NULL };
+static RecompSetting s_table[] = {
+    { "display", "aspect", RECOMP_SETTING_ENUM, 2, 0, 0, k_aspect },
+    { "display", "render_scale", RECOMP_SETTING_INT, 2, 1, 4 },
+    { "display", "msaa", RECOMP_SETTING_ENUM, 0, 0, 0, k_msaa },
+};
+static char s_path[1024];
+
+int pc_settings_open(const char *path)
+{
+    snprintf(s_path, sizeof s_path, "%s", path);
+    recomp_settings_register(s_table, sizeof s_table / sizeof *s_table);
+    return recomp_settings_load(path);
+}
+void pc_settings_save(void) { recomp_settings_save(s_path); }
 
 void ios_bridge_pad(const TouchReport *r)
 {

@@ -7,11 +7,9 @@
 #import <UIKit/UIKit.h>
 
 #include "ios_bridge.h"
+#import "touch_view.h"
 
-@interface DJTouchView : UIView
-@property (nonatomic) BOOL overlayOpen;
-@property (nonatomic) BOOL padConnected;
-@end
+NSString *const kTouchSize = @"touch.size", *const kTouchOpacity = @"touch.opacity";
 
 static int s_settings_tap;
 static DJTouchView *s_view;
@@ -79,7 +77,11 @@ static DJTouchView *s_view;
     UIEdgeInsets in = self.safeAreaInsets;
 
     touch_clear(&_pad);
-    touch_layout(&_pad, s.width, s.height, in.left, in.right, in.bottom);
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    CGFloat size = [d doubleForKey:kTouchSize], opacity = [d doubleForKey:kTouchOpacity];
+
+    self.alpha = opacity > 0 ? opacity : 1;
+    touch_layout(&_pad, s.width, s.height, in.left, in.right, in.bottom, size > 0 ? size : 1);
     for (int i = 0; i < TOUCH_COUNT; i++) {
         TouchControl c = _pad.control[i];
         UIView *v = _control[i];
@@ -196,6 +198,7 @@ void ios_touch_attach(void *ui_window)
     [s_view removeFromSuperview];
     s_view = [[DJTouchView alloc] initWithFrame:root.bounds];
     [root addSubview:s_view];
+    ios_setup_dismiss();
     [s_view checkPads];
     static dispatch_once_t once;
     dispatch_once(&once, ^{

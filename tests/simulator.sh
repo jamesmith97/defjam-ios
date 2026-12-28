@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# On an iPhone simulator, without game files: the runtime's own POSIX memory tests built for iOS, and pictures of the
-# setup screen and the touch pad. $1: the patched source, $2: a folder for the pictures and results.
+# On an iPhone simulator, without game files: the runtime's own POSIX memory tests built for iOS, the launcher with a
+# made-up disc, and pictures of it and the touch pad. $1: the patched source, $2: a folder for the pictures and results.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); src=$(cd "$1" && pwd); mkdir -p "$2"; out=$(cd "$2" && pwd)
 . "$here/build/pins.sh"
@@ -33,23 +33,35 @@ done
 
 app=$work/Preview.app; mkdir "$app"
 sed -e 's/iPhoneOS/iPhoneSimulator/' -e 's/>DefJam</>Preview</' "$src/ios/Info.plist" > "$app/Info.plist"
-cp "$src"/ios/bundle/*.png "$app/"
-xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -I"$src/src" "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view}.m \
-  "$src"/src/ios/{touch_layout,xiso}.c -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers \
+cp "$src"/ios/bundle/* "$app/"
+python3 "$here/tests/make_iso.py" "$work/game.iso" XBEH-test 118
+hash=$(printf XBEH-test | shasum -a 256 | cut -d' ' -f1)
+set=$tk/src/settings
+xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_settings.c" -o "$work/settings.o" || exit 1
+xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view}.m "$src"/src/ios/{touch_layout,xiso}.c "$work/settings.o" \
+  -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers \
   -framework QuartzCore -framework CoreGraphics -o "$app/Preview" || exit 1
 codesign -s - "$app"
 id=io.github.defjamffny.ios
 xcrun simctl install "$dev" "$app"
-shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null 2>&1; }
-xcrun simctl launch "$dev" $id -AppleLanguages '(th)' ; shot setup-thai 6
-xcrun simctl terminate "$dev" $id
-xcrun simctl launch "$dev" $id pad; shot pad 4
-xcrun simctl terminate "$dev" $id
-# An image of some other disc: unpacked, refused, and cleaned up.
+start() { xcrun simctl terminate "$dev" $id > /dev/null 2>&1; xcrun simctl launch "$dev" $id "$@"; }
+# The device is upright, so the picture of this landscape app is turned back.
+shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null 2>&1; sips -r 270 "$out/$1.png" > /dev/null; }
+start -AppleLanguages '(th)'; shot launcher-no-game 8
+start pad; shot pad 4
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
-python3 "$here/tests/make_iso.py" "$docs/other.iso"
-xcrun simctl launch "$dev" $id -AppleLanguages '(en)'; shot other-disc 6
-[ -e "$docs/game.partial" ] || [ -e "$docs/game" ] && { echo "the refused disc left files behind"; failed=1; }
+# An image of some other disc is refused and leaves nothing behind.
+python3 "$here/tests/make_iso.py" "$docs/other.iso" other 3
+start -AppleLanguages '(en)'; shot launcher-other-disc 5
+if [ -e "$docs/game.partial" ] || [ -e "$docs/game" ]; then echo "the refused disc left files behind"; failed=1; fi
+rm "$docs/other.iso"
+cp "$work/game.iso" "$docs/"
+start -AppleLanguages '(th)'; shot launcher-unpacked 6
+n=$(find "$docs/game" -type f | wc -l | tr -d ' ')
+[ "$n" = 118 ] || { echo "$n files were unpacked, not 118"; failed=1; }
+rm "$docs/game.iso"
+start -AppleLanguages '(th)'; shot launcher-ready 5
 ls "$docs"
 xcrun simctl shutdown "$dev"
 rm -rf "$work"

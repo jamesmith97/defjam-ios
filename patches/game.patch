@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c0c1bec..e85ed5f 100644
+index c0c1bec..4ae0096 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -93,7 +93,7 @@ endif()
@@ -21,7 +21,7 @@ index c0c1bec..e85ed5f 100644
 +            enable_language(OBJC)
 +            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m)
 +            set_source_files_properties(${IOS_UIKIT_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-+            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png")
++            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png" "ios/bundle/*.jpg")
 +            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 +            list(APPEND HOST_SOURCES ${IOS_UIKIT_SOURCES} ${IOS_BUNDLE_FILES}
 +                 src/ios/ios_bridge.c src/ios/touch_layout.c src/ios/xiso.c)

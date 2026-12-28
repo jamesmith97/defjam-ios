@@ -25,22 +25,23 @@ static void test_layout(void)
     /* iPhone SE, 15, 16 Pro Max, iPad mini, iPad Pro 13 */
     static const float s[][5] = { { 667, 375, 0, 0, 0 }, { 852, 393, 59, 59, 21 }, { 956, 440, 62, 62, 21 },
                                   { 1133, 744, 0, 0, 20 }, { 1376, 1032, 0, 0, 20 } };
+    static const float sizes[] = { 0.8f, 1.0f, 1.06f };
     size_t i;
-    int a, b;
-    for (i = 0; i < sizeof s / sizeof *s; i++) {
+    int a, b, z;
+    for (z = 0; z < 3; z++) for (i = 0; i < sizeof s / sizeof *s; i++) {
         TouchPad p;
         memset(&p, 0, sizeof p);
-        touch_layout(&p, s[i][0], s[i][1], s[i][2], s[i][3], s[i][4]);
+        touch_layout(&p, s[i][0], s[i][1], s[i][2], s[i][3], s[i][4], sizes[z]);
         for (a = 0; a < TOUCH_COUNT; a++) {
             const TouchControl *c = &p.control[a];
             if (c->x - c->rx < s[i][2] || c->x + c->rx > s[i][0] - s[i][3] || c->y - c->ry < 0 || c->y + c->ry > s[i][1]) {
-                printf("screen %zu: control %d off screen\n", i, a);
+                printf("screen %zu size %g: control %d off screen\n", i, sizes[z], a);
                 abort();
             }
             assert(touch_hit(&p, c->x, c->y) == a);
             for (b = a + 1; b < TOUCH_COUNT; b++)
                 if (overlap(c, &p.control[b])) {
-                    printf("screen %zu: controls %d and %d overlap\n", i, a, b);
+                    printf("screen %zu size %g: controls %d and %d overlap\n", i, sizes[z], a, b);
                     abort();
                 }
         }
@@ -55,7 +56,7 @@ static void test_fingers(void)
     const TouchControl *c;
 
     memset(&p, 0, sizeof p);
-    touch_layout(&p, 852, 393, 59, 59, 21);
+    touch_layout(&p, 852, 393, 59, 59, 21, 1);
     assert(touch_down(&p, &f1, 426, 200) == -1);            /* the middle is the game's */
     c = &p.control[TOUCH_LSTICK];
     assert(touch_down(&p, &f1, c->x, c->y) == TOUCH_LSTICK);

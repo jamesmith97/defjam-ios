@@ -23,7 +23,7 @@ git -C "$work/shaderc" fetch -q --depth 1 "$SHADERC_URL" "$SHADERC_REV"
 git -C "$work/shaderc" -c advice.detachedHead=false checkout -q FETCH_HEAD
 (cd "$work/shaderc" && python3 utils/git-sync-deps > /dev/null)
 cmake -S "$work/shaderc" -B "$work/shaderc-build" "${ios[@]}" -DCMAKE_MACOSX_BUNDLE=OFF -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON \
-  -DSHADERC_SKIP_EXECUTABLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DSHADERC_SKIP_INSTALL=ON -DSHADERC_ENABLE_WERROR_COMPILE=OFF \
+  -DSHADERC_SKIP_EXECUTABLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DSHADERC_ENABLE_WERROR_COMPILE=OFF \
   -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_SKIP_TESTS=ON -DSPIRV_WERROR=OFF -DENABLE_GLSLANG_BINARIES=OFF
 cmake --build "$work/shaderc-build" --target shaderc_combined
 mkdir -p "$out/shaderc/lib"

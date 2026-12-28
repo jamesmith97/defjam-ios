@@ -39,3 +39,7 @@ int xbox_FramebufferWindowSetTitle(void) { return 0; }
 int xbox_FramebufferWindowStart(void) { return 0; }
 int xbox_VideoIsPlaying(void) { return 0; }
 int xbox_VideoPlayFile(void) { return 0; }
+void *g_apu_state;
+int apu_hook_handle_mmio_posix(void) { return 0; }
+int xbox_OhciHandleMmio(void) { return 0; }
+int xbox_OhciOwnsAddress(void) { return 0; }

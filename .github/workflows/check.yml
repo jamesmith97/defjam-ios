@@ -11,17 +11,21 @@ concurrency:
   group: check
   cancel-in-progress: true
 jobs:
-  check:
+  simulator:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
+    permissions:
+      contents: write           # the pictures go to the branch previews
     steps:
       - uses: actions/checkout@v4
       - name: Tools and source
-        run: |
+        run: &source |
           echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
           command -v ninja > /dev/null || brew install -q ninja
-          bash build/fetch.sh "$RUNNER_TEMP/src"
-          python3 build/stub_guest.py "$RUNNER_TEMP/src"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pillow
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" bash build/fetch.sh "$RUNNER_TEMP/src"
       - name: Plain C parts
         run: |
           cd "$RUNNER_TEMP/src"; mkdir "$RUNNER_TEMP/c"
@@ -29,21 +33,31 @@ jobs:
           "$RUNNER_TEMP/c/t" "$RUNNER_TEMP/c"
       - name: Simulator
         run: bash tests/simulator.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/shots"
-      - uses: actions/cache@v4
+      - name: Keep the pictures
         if: always()
+        run: |
+          cd "$RUNNER_TEMP/shots" && ls *.png || exit 0
+          git init -q -b previews
+          git add . && git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Pictures of $GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64)" push -qf "https://github.com/$GITHUB_REPOSITORY" previews
+        env:
+          TOKEN: ${{ github.token }}
+  app:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools and source
+        run: *source
+      - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/deps
           key: deps-${{ hashFiles('build/pins.sh', 'build/deps.sh') }}
       - name: Libraries
-        if: always()
-        run: bash build/deps.sh "$RUNNER_TEMP/deps" > "$RUNNER_TEMP/deps.log" 2>&1 || { tail -80 "$RUNNER_TEMP/deps.log"; exit 1; }
+        run: bash build/deps.sh "$RUNNER_TEMP/deps" > "$RUNNER_TEMP/deps.log" 2>&1 || { tail -60 "$RUNNER_TEMP/deps.log"; exit 1; }
       - name: App without game code
-        if: always()
-        run: bash build/app.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/deps" "$RUNNER_TEMP/stub.ipa" > "$RUNNER_TEMP/app.log" 2>&1 || { grep -E 'error|Undefined|"_' -A3 "$RUNNER_TEMP/app.log" | head -80; tail -20 "$RUNNER_TEMP/app.log"; exit 1; }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: ${{ runner.temp }}/shots
-          retention-days: 7
-          if-no-files-found: ignore
+        run: |
+          python3 build/stub_guest.py "$RUNNER_TEMP/src"
+          bash build/app.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/deps" "$RUNNER_TEMP/stub.ipa" > "$RUNNER_TEMP/app.log" 2>&1 \
+            || { grep -E 'error|Undefined|"_' -A3 "$RUNNER_TEMP/app.log" | head -80; tail -20 "$RUNNER_TEMP/app.log"; exit 1; }
+          tail -1 "$RUNNER_TEMP/app.log"

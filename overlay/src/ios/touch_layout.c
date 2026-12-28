@@ -13,13 +13,14 @@ static void place(TouchPad *p, int id, float x, float y, float rx, float ry)
     p->control[id] = c;
 }
 
-void touch_layout(TouchPad *p, float w, float h, float left, float right, float bottom)
+void touch_layout(TouchPad *p, float w, float h, float left, float right, float bottom, float size)
 {
     /* Sized for a phone held sideways (375-440 points high), a little larger on an iPad. */
     float u = h / 390.0f;
     float l, r, b, fx, fy;
 
     u = u < 0.9f ? 0.9f : u > 1.35f ? 1.35f : u;
+    u *= size < 0.8f ? 0.8f : size > 1.06f ? 1.06f : size;
     l = left > 8 ? left : 8;
     r = w - (right > 8 ? right : 8);
     b = h - bottom * 0.5f;

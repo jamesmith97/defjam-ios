@@ -33,9 +33,9 @@ jobs:
           echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
           command -v ninja > /dev/null || brew install -q ninja
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q pyxbe capstone
+          "$RUNNER_TEMP/venv/bin/pip" install -q pyxbe capstone pillow
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-          bash build/fetch.sh "$RUNNER_TEMP/src"
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" bash build/fetch.sh "$RUNNER_TEMP/src"
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/deps
