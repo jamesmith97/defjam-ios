@@ -25,6 +25,8 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 from pythainlp.tokenize import word_tokenize
 
+import pictures
+
 HERE = Path(__file__).resolve().parent
 TEXT = HERE / 'th'
 CLUSTER = re.compile('[ก-ฮ][ัิ-ฺ็-๎ำ]+')
@@ -443,12 +445,22 @@ def main():
         if preview:
             sheet.save(preview / f'{name}.png')
 
+    screens = (game / 'screens/screens.viv').read_bytes()
+
+    def shapes(archive):
+        blob = entry(screens, archive)
+        return {e[0]: entry(blob, e[0]) for e in lp.big_entries(blob) if e[0].endswith('.xsh')}
+    drawn = pictures.redraw(TEXT / 'pictures.txt', shapes, fonts, preview and preview / 'pictures.png')
+    screens_new = {archive: replace(entry(screens, archive), files) for archive, files in drawn.items()}
+    print(f'{len(drawn)} archives of pictures')
+
     with tempfile.TemporaryDirectory() as tmp:
         old, new = Path(tmp, 'old'), Path(tmp, 'new')
         for path, data, edits in (
                 ('assets/misc.viv', misc, {'cmusen.loc': rebuild_loc(main_loc, texts),
                                            'mcusen.loc': rebuild_loc(unit_loc, unit_texts)}),
-                ('fonts/fonts.viv', menu, menu_new), ('fonts/befonts.viv', fight, fight_new)):
+                ('fonts/fonts.viv', menu, menu_new), ('fonts/befonts.viv', fight, fight_new),
+                ('screens/screens.viv', screens, screens_new)):
             for root, blob in ((old, data), (new, replace(data, edits))):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_bytes(blob)
@@ -458,7 +470,7 @@ def main():
             if lp.main(command):
                 raise SystemExit('langpack.py ' + command[0] + ' failed')
         if preview:
-            shutil.copytree(new, preview / 'files', dirs_exist_ok=True)
+            shutil.copytree(new, preview / 'files', dirs_exist_ok=True, ignore=shutil.ignore_patterns('screens'))
     for name in ('Kanit-OFL.txt', 'NotoSansThai-OFL.txt'):
         shutil.copy(fonts / name, pack / name)
 
