@@ -1,0 +1,51 @@
+# Builds and links the port without any game file, and tries what can be tried on a simulator.
+# Runs in the code repository only; defjam-build holds the same files and makes the real app.
+name: Check
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check
+  cancel-in-progress: true
+jobs:
+  check:
+    if: github.event.repository.name == 'defjam-ios'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools and source
+        run: |
+          echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
+          command -v ninja > /dev/null || brew install -q ninja
+          bash build/fetch.sh "$RUNNER_TEMP/src"
+          python3 build/stub_guest.py "$RUNNER_TEMP/src"
+      - name: Plain C parts
+        run: |
+          cd "$RUNNER_TEMP/src"; mkdir "$RUNNER_TEMP/c"
+          clang -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -Isrc tests/ios/test_ios.c src/ios/touch_layout.c src/ios/xiso.c -o "$RUNNER_TEMP/c/t"
+          "$RUNNER_TEMP/c/t" "$RUNNER_TEMP/c"
+      - name: Simulator
+        run: bash tests/simulator.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/shots"
+      - uses: actions/cache@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/deps
+          key: deps-${{ hashFiles('build/pins.sh', 'build/deps.sh') }}
+      - name: Libraries
+        if: always()
+        run: bash build/deps.sh "$RUNNER_TEMP/deps" > "$RUNNER_TEMP/deps.log" 2>&1 || { tail -80 "$RUNNER_TEMP/deps.log"; exit 1; }
+      - name: App without game code
+        if: always()
+        run: bash build/app.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/deps" "$RUNNER_TEMP/stub.ipa" > "$RUNNER_TEMP/app.log" 2>&1 || { grep -E 'error|Undefined|"_' -A3 "$RUNNER_TEMP/app.log" | head -80; tail -20 "$RUNNER_TEMP/app.log"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+          if-no-files-found: ignore

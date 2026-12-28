@@ -1,0 +1,423 @@
+diff --git a/src/d3d/d3d8_vk.c b/src/d3d/d3d8_vk.c
+index c7303b5..2f0e191 100644
+--- a/src/d3d/d3d8_vk.c
++++ b/src/d3d/d3d8_vk.c
+@@ -42,6 +42,8 @@
+ #include "win32_compat.h"   /* GetTickCount64 */
+ 
+ #include <vulkan/vulkan.h>
++#include <pthread.h>
++#include <unistd.h>
+ #include <shaderc/shaderc.h>
+ 
+ #include <stdio.h>
+@@ -676,6 +678,45 @@ static void pass_end(void)
+     }
+ }
+ 
++static pthread_mutex_t s_suspend_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t  s_suspend_cond = PTHREAD_COND_INITIALIZER;
++static volatile int s_suspended;
++
++void d3d8_vk_set_suspended(int on)
++{
++    int tries;
++
++    /* The queue may be in use, and its user may in turn be waiting for this
++     * thread (a present that lays out the window's layer), so the wait for it
++     * has an end. The flag alone stops the next use. */
++    s_suspended = on != 0;
++    for (tries = 0; tries < 500; tries++) {
++        if (pthread_mutex_trylock(&s_suspend_lock) == 0) {
++            pthread_cond_broadcast(&s_suspend_cond);
++            pthread_mutex_unlock(&s_suspend_lock);
++            return;
++        }
++        usleep(1000);
++    }
++    fprintf(stderr, "[VK] the queue was still in use half a second after a %s\n",
++            on ? "suspend" : "resume");
++}
++
++/* Around each use of the queue: held for its length, so a suspend waits for it. */
++static void queue_enter(void)
++{
++    pthread_mutex_lock(&s_suspend_lock);
++    while (s_suspended) {
++        /* Timed: a resume that could not take the lock has only the flag. */
++        struct timespec until;
++        clock_gettime(CLOCK_REALTIME, &until);
++        until.tv_nsec += 100 * 1000 * 1000;
++        if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
++        pthread_cond_timedwait(&s_suspend_cond, &s_suspend_lock, &until);
++    }
++}
++static void queue_leave(void) { pthread_mutex_unlock(&s_suspend_lock); }
++
+ /* Hand the frame's commands to the GPU. Uploads first: they were recorded
+  * apart so they need not interrupt the render pass. `signal` is raised when
+  * they are done (the present waits on it). `sync`: wait for them and for every
+@@ -706,7 +747,9 @@ static void frame_submit_ex(VkSemaphore wait, VkSemaphore signal, int sync)
+         si.pSignalSemaphores = &signal;
+     }
+     VKC(vkResetFences(vk.dev, 1, &vk.fence));
++    queue_enter();
+     VKC(vkQueueSubmit(vk.queue, 1, &si, vk.fence));
++    queue_leave();
+     sl->pending = 1;
+     sl->seq = ++g_submits_issued;
+     vk.frame_open = 0;
+@@ -2927,7 +2970,9 @@ static HRESULT __stdcall dev_Present(IDirect3DDevice8 *s, const RECT *src, const
+         pi.pWaitSemaphores = &vk.rdone[image];
+         LARGE_INTEGER qa, qb;
+         QueryPerformanceCounter(&qa);
++        queue_enter();
+         r = vkQueuePresentKHR(vk.queue, &pi);
++        queue_leave();
+         QueryPerformanceCounter(&qb);
+         g_present_ticks += (uint64_t)(qb.QuadPart - qa.QuadPart);
+         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
+diff --git a/src/d3d/d3d8_vk.h b/src/d3d/d3d8_vk.h
+index 714e278..0faa25b 100644
+--- a/src/d3d/d3d8_vk.h
++++ b/src/d3d/d3d8_vk.h
+@@ -37,6 +37,11 @@ typedef struct D3D8VkHost {
+ 
+ void d3d8_vk_set_host(const D3D8VkHost *host);
+ 
++/* The program may not use the GPU while it is in the background (iOS). With `on`
++ * non-zero this returns once no submit is in progress, and from then on the thread
++ * that draws waits at its next submit until it is called again with 0. */
++void d3d8_vk_set_suspended(int on);
++
+ /* A host program's drawing on top of the picture, in window pixels, after the
+  * title's target has been scaled into the window: a menu, an on-screen display.
+  * The Vulkan counterpart of d3d8_present_set_overlay.
+diff --git a/src/input/input_host.c b/src/input/input_host.c
+index 928faa8..7d011ac 100644
+--- a/src/input/input_host.c
++++ b/src/input/input_host.c
+@@ -82,6 +82,7 @@ static struct Host {
+     int kb_slot, kb_merge, players;
+     uint8_t key[INPUT_KEY_COUNT];
+     uint8_t script_held[INPUT_CONTROL_COUNT];
++    XBOX_GAMEPAD touch;             /* the on-screen controls */
+     ULONGLONG wheel_until[2];
+     volatile LONG focused;
+     Device dev[MAX_DEVICES];
+@@ -512,7 +513,7 @@ static void to_state(const XBOX_GAMEPAD *p, XBOX_INPUT_STATE *out, DWORD packet)
+ 
+ static void poll_once(void)
+ {
+-    XBOX_GAMEPAD next[SLOTS];
++    XBOX_GAMEPAD next[SLOTS], touch;
+     InputRaw raws[SLOTS];
+     uint8_t keys[INPUT_KEY_COUNT];
+     InputHostConfig cfg;
+@@ -526,6 +527,7 @@ static void poll_once(void)
+     cfg = H.cfg;
+     epoch = H.input_epoch;
+     memcpy(keys, H.key, sizeof(keys));
++    touch = H.touch;
+     for (s = 0; s < INPUT_CONTROL_COUNT; s++)
+         if (H.script_held[s] && cfg.keys.count[s]) keys[cfg.keys.key[s][0]] = 1;
+     LeaveCriticalSection(&H.cs);
+@@ -565,6 +567,7 @@ static void poll_once(void)
+             if (H.kb_slot >= 0) next[H.kb_slot] = kp;
+             else xbox_InputMap_PadMerge(&next[0], &kp);
+         }
++        xbox_InputMap_PadMerge(&next[0], &touch);
+     }
+ 
+     EnterCriticalSection(&H.cs);
+@@ -956,6 +959,7 @@ int xbox_HostInputStart(const InputHostConfig *cfg)
+     memset(H.packet, 0, sizeof(H.packet));
+     memset(H.key, 0, sizeof(H.key));
+     memset(H.script_held, 0, sizeof(H.script_held));
++    memset(&H.touch, 0, sizeof(H.touch));
+     H.wheel_until[0] = H.wheel_until[1] = 0;
+     for (i = 0; i < SLOTS; i++) H.slot[i].device = -1;
+     H.found = 0;
+@@ -1109,6 +1113,15 @@ void xbox_HostInputScriptControls(const uint8_t *held)
+     LeaveCriticalSection(&H.cs);
+ }
+ 
++void xbox_HostInputTouch(const XBOX_GAMEPAD *pad)
++{
++    if (!H.running) return;
++    EnterCriticalSection(&H.cs);
++    if (pad) H.touch = *pad;
++    else memset(&H.touch, 0, sizeof(H.touch));
++    LeaveCriticalSection(&H.cs);
++}
++
+ int xbox_HostInputPlayerCount(void) { return H.players < 1 ? 1 : H.players; }
+ int xbox_HostInputKeyboardSlot(void) { return H.kb_slot; }
+ 
+diff --git a/src/input/input_host.h b/src/input/input_host.h
+index 7a43e86..e2fe71a 100644
+--- a/src/input/input_host.h
++++ b/src/input/input_host.h
+@@ -104,6 +104,11 @@ int xbox_HostInputPlayerCount(void);
+ /* The slot (0-3) the keyboard plays in, or -1 when it is off or merged. */
+ int xbox_HostInputKeyboardSlot(void);
+ 
++/* On-screen touch controls: what they hold now, merged into player 1 on top of any
++ * pad or keyboard there. NULL lets go of everything. Any thread. Player 1 must
++ * exist without a pad, so a touch host starts with INPUT_HOST_KEYBOARD_MERGE. */
++void xbox_HostInputTouch(const XBOX_GAMEPAD *pad);
++
+ /* The window reports its input here, from the window's own thread. `code` is a
+  * Windows virtual-key code, including VK_LBUTTON and friends for the mouse. */
+ void xbox_HostInputKey(int code, int down);
+diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
+index d57645a..c28b0ee 100644
+--- a/src/kernel/xbox_memory_layout.c
++++ b/src/kernel/xbox_memory_layout.c
+@@ -29,6 +29,13 @@
+ #endif
+ #if defined(__APPLE__)
+ #include <pthread/qos.h>
++#include <TargetConditionals.h>
++#endif
++/* Hold the whole 32-bit guest window from the start (win32_reserve_arena): Linux, and
++ * iOS, whose address space is small enough that the range above an OS-chosen span may
++ * be taken or not exist. */
++#if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
++#define LAYOUT_HOLD_WINDOW 1
+ #endif
+ 
+ /* Completion notifications are host state, independent of guest memory.
+@@ -3547,7 +3554,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+          * this on Windows needs placeholder reservations (VirtualAlloc2),
+          * which is what RECOMP_WIN_PLACEHOLDER above does. */
+         g_span_size = g_memory_size * (size_t)(1 + XBOX_NUM_MIRRORS);
+-#if defined(__linux__)
++#if defined(LAYOUT_HOLD_WINDOW)
+         /* Def Jam fork: Linux places mappings top-down, so whatever sits just
+          * above an OS-chosen span belongs to libraries and earlier
+          * allocations -- the contiguous window (base + 0x80000000) failed on
+@@ -3574,7 +3581,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+         }
+ #endif
+         g_span_base = VirtualAlloc(NULL, g_span_size, MEM_RESERVE, PAGE_NOACCESS);
+-#if defined(__linux__)
++#if defined(LAYOUT_HOLD_WINDOW)
+         if (g_span_base && !win32_reserve_arena(g_span_base, g_span_size)) {
+             VirtualFree(g_span_base, g_span_size, MEM_RELEASE);
+             g_span_base = NULL;
+diff --git a/src/nv2a/texture_pack.c b/src/nv2a/texture_pack.c
+index 9d1245e..465b5b4 100644
+--- a/src/nv2a/texture_pack.c
++++ b/src/nv2a/texture_pack.c
+@@ -1355,7 +1355,7 @@ static void host_shutdown(void)
+ #endif
+ #if defined(__APPLE__)
+ #include <mach/mach.h>
+-#include <mach/mach_vm.h>
++#include "platform/apple_vm.h"
+ #endif
+ 
+ static ULONGLONG now_ms(void)
+diff --git a/src/platform/apple_vm.h b/src/platform/apple_vm.h
+new file mode 100644
+index 0000000..b71b51b
+--- /dev/null
++++ b/src/platform/apple_vm.h
+@@ -0,0 +1,65 @@
++/*
++ * apple_vm.h -- the Mach memory calls this layer uses, on every Apple host.
++ *
++ * macOS declares the 64-bit mach_vm_* family in <mach/mach_vm.h>. The iPhone SDK
++ * replaces that header with an #error, although the plain vm_* family next to it
++ * takes the same 64-bit addresses on arm64. So there the few calls used here are
++ * these wrappers.
++ */
++#ifndef XBOXRECOMP_APPLE_VM_H
++#define XBOXRECOMP_APPLE_VM_H
++
++#include <TargetConditionals.h>
++#include <mach/mach.h>
++
++#if !TARGET_OS_IPHONE
++#include <mach/mach_vm.h>
++#else
++
++static inline kern_return_t mach_vm_map(vm_map_t task, mach_vm_address_t *addr, mach_vm_size_t size,
++                                        mach_vm_offset_t mask, int flags, mem_entry_name_port_t object,
++                                        memory_object_offset_t offset, boolean_t copy, vm_prot_t cur,
++                                        vm_prot_t max, vm_inherit_t inherit)
++{
++    vm_address_t a = (vm_address_t)*addr;
++    kern_return_t kr = vm_map(task, &a, (vm_size_t)size, (vm_address_t)mask, flags, object,
++                              (vm_offset_t)offset, copy, cur, max, inherit);
++    *addr = a;
++    return kr;
++}
++
++static inline kern_return_t mach_vm_remap(vm_map_t task, mach_vm_address_t *addr, mach_vm_size_t size,
++                                          mach_vm_offset_t mask, int flags, vm_map_t from,
++                                          mach_vm_address_t src, boolean_t copy, vm_prot_t *cur,
++                                          vm_prot_t *max, vm_inherit_t inherit)
++{
++    vm_address_t a = (vm_address_t)*addr;
++    kern_return_t kr = vm_remap(task, &a, (vm_size_t)size, (vm_address_t)mask, flags, from,
++                                (vm_address_t)src, copy, cur, max, inherit);
++    *addr = a;
++    return kr;
++}
++
++static inline kern_return_t mach_vm_region(vm_map_t task, mach_vm_address_t *addr, mach_vm_size_t *size,
++                                           vm_region_flavor_t flavor, vm_region_info_t info,
++                                           mach_msg_type_number_t *count, mach_port_t *object)
++{
++    vm_address_t a = (vm_address_t)*addr;
++    vm_size_t s = (vm_size_t)*size;
++    kern_return_t kr = vm_region_64(task, &a, &s, flavor, info, count, object);
++    *addr = a;
++    *size = s;
++    return kr;
++}
++
++static inline kern_return_t mach_vm_read_overwrite(vm_map_t task, mach_vm_address_t addr, mach_vm_size_t size,
++                                                   mach_vm_address_t out, mach_vm_size_t *got)
++{
++    vm_size_t n = 0;
++    kern_return_t kr = vm_read_overwrite(task, (vm_address_t)addr, (vm_size_t)size, (vm_address_t)out, &n);
++    *got = n;
++    return kr;
++}
++
++#endif /* TARGET_OS_IPHONE */
++#endif /* XBOXRECOMP_APPLE_VM_H */
+diff --git a/src/platform/mmio_trap.c b/src/platform/mmio_trap.c
+index ea0faac..f4f9795 100644
+--- a/src/platform/mmio_trap.c
++++ b/src/platform/mmio_trap.c
+@@ -25,7 +25,7 @@
+ 
+ #if defined(__APPLE__)
+ #include <mach/mach.h>
+-#include <mach/mach_vm.h>
++#include "apple_vm.h"
+ #endif
+ 
+ #define MMIO_TRAP_MAX 32
+diff --git a/src/platform/win32_compat.c b/src/platform/win32_compat.c
+index 0bc888d..7df9acd 100644
+--- a/src/platform/win32_compat.c
++++ b/src/platform/win32_compat.c
+@@ -35,7 +35,7 @@
+ #include <sys/sysctl.h>
+ #include <sys/stat.h>
+ #include <mach/mach.h>
+-#include <mach/mach_vm.h>
++#include "apple_vm.h"
+ #include <mach/thread_switch.h>
+ #include <pthread/qos.h>
+ #else
+@@ -1061,6 +1061,9 @@ typedef struct w32_object {
+     /* file mapping / fd-backed file handle */
+     int             fd;
+     SIZE_T          map_size;
++#if defined(__APPLE__)
++    mach_port_t     mem_entry;      /* the mapping's pages, where shm_open is not allowed */
++#endif
+     char           *file_path;
+ } w32_object;
+ 
+@@ -1122,6 +1125,9 @@ static void obj_release(w32_object *o)
+         free(o->file_path);
+     } else if (o->kind == K_FILEMAP) {
+         if (o->fd >= 0) close(o->fd);
++#if defined(__APPLE__)
++        if (o->mem_entry) mach_port_deallocate(mach_task_self(), o->mem_entry);
++#endif
+     } else if (o->kind == K_WAITABLE_TIMER) {
+         /* Waitable timers: no special cleanup needed */
+     }
+@@ -2751,6 +2757,39 @@ size_t view_take(const void *addr)
+     return len;
+ }
+ 
++#if defined(__APPLE__)
++/* On iOS the app sandbox refuses shm_open, and a temp file would write the guest's
++ * RAM to flash whenever the system wants pages back. A Mach memory entry is the same
++ * thing without a name: anonymous pages that can be mapped more than once.
++ * XBOXRECOMP_MEMORY_ENTRY=1 builds macOS the same way, so it can be tested there. */
++#ifndef XBOXRECOMP_MEMORY_ENTRY
++#define XBOXRECOMP_MEMORY_ENTRY TARGET_OS_IPHONE
++#endif
++#endif
++
++#if defined(__APPLE__) && XBOXRECOMP_MEMORY_ENTRY
++static mach_port_t memory_entry_make(SIZE_T size)
++{
++    memory_object_size_t len = (size + vm_page_size - 1) & ~((memory_object_size_t)vm_page_size - 1);
++    mach_port_t entry = MACH_PORT_NULL;
++    kern_return_t kr = mach_make_memory_entry_64(mach_task_self(), &len, 0,
++                                                 MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE,
++                                                 &entry, MACH_PORT_NULL);
++    return kr == KERN_SUCCESS ? entry : MACH_PORT_NULL;
++}
++
++/* A view of the entry; `replace` maps over what is at baseAddr, as MAP_FIXED does. */
++static void *memory_entry_map(mach_port_t entry, void *baseAddr, SIZE_T len, off_t off, int prot, int replace)
++{
++    mach_vm_address_t at = (mach_vm_address_t)(uintptr_t)baseAddr;
++    mach_vm_size_t size = (len + vm_page_size - 1) & ~((mach_vm_size_t)vm_page_size - 1);
++    int flags = !baseAddr ? VM_FLAGS_ANYWHERE : replace ? VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE : VM_FLAGS_FIXED;
++    vm_prot_t want = VM_PROT_READ | ((prot & PROT_WRITE) ? VM_PROT_WRITE : 0);
++    kern_return_t kr = mach_vm_map(mach_task_self(), &at, size, 0, flags, entry, (memory_object_offset_t)off,
++                                   FALSE, want, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE);
++    return kr == KERN_SUCCESS ? (void *)(uintptr_t)at : MAP_FAILED;
++}
++#else
+ /* An unnamed file descriptor that ftruncate and mmap both accept. Linux has
+  * memfd_create for this; elsewhere an immediately-unlinked temp file does. */
+ static int anon_map_fd(const char *name)
+@@ -2770,6 +2809,7 @@ static int anon_map_fd(const char *name)
+     return memfd_create(name ? name : "xbox_map", 0);
+ #endif
+ }
++#endif /* XBOXRECOMP_MEMORY_ENTRY */
+ 
+ HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
+                           DWORD maxSizeHigh, DWORD maxSizeLow, LPCSTR name)
+@@ -2778,6 +2818,16 @@ HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
+     SIZE_T size = ((SIZE_T)maxSizeHigh << 32) | maxSizeLow;
+     if (size == 0) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+ 
++#if defined(__APPLE__) && XBOXRECOMP_MEMORY_ENTRY
++    (void)name;
++    mach_port_t entry = memory_entry_make(size);
++    if (!entry) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
++    w32_object *o = obj_alloc(K_FILEMAP);
++    o->fd        = -1;
++    o->mem_entry = entry;
++    o->map_size  = size;
++    return (HANDLE)o;
++#else
+     int fd = anon_map_fd(name);
+     if (fd < 0) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+     if (ftruncate(fd, (off_t)size) != 0) {
+@@ -2790,6 +2840,7 @@ HANDLE CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
+     o->fd       = fd;
+     o->map_size = size;
+     return (HANDLE)o;
++#endif
+ }
+ 
+ HANDLE CreateFileMappingW(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect,
+@@ -2844,7 +2895,11 @@ LPVOID MapViewOfFileEx(HANDLE mapping, DWORD access, DWORD offHigh, DWORD offLow
+ #endif
+     }
+ 
++#if defined(__APPLE__) && XBOXRECOMP_MEMORY_ENTRY
++    void *p = memory_entry_map(o->mem_entry, baseAddr, len, off, prot, (flags & MAP_FIXED) != 0);
++#else
+     void *p = mmap(baseAddr, len, prot, flags, o->fd, off);
++#endif
+     if (p == MAP_FAILED) {
+         /* A failed MAP_FIXED leaves the placeholder where it was. Nothing has
+          * registered it, so UnmapViewOfFile could never free it, and every

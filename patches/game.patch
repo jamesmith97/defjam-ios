@@ -1,0 +1,460 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c0c1bec..e85ed5f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -93,7 +93,7 @@ endif()
+ # release is made available here first, with those parts on; the toolkit's include then finds it
+ # already there. Other Windows builds (the game, ci-runtime-only) keep the toolkit's SDL3 as it is.
+ if(DEFJAM_SDL3)
+-    if(WIN32)
++    if(WIN32 OR IOS)
+         option(DEFJAM_BUILD_APP "Build the game-free app (src/app)" OFF)
+     else()
+         option(DEFJAM_BUILD_APP "Build the game-free app (src/app)" ON)
+@@ -174,7 +174,16 @@ if(DEFJAM_BUILD_GAME)
+         # in pc_ui.cpp; pc_launcher.cpp is the Direct3D 11 one.
+         list(FILTER HOOK_SOURCES EXCLUDE REGEX "/(watchpoint\\.c|pc_launcher\\.cpp)$")
+         set(HOST_SOURCES src/host_posix.c src/host_posix_keys.c)
+-        if(APPLE)
++        if(IOS)
++            # The setup screen and the touch pad (src/ios), and the files of the app bundle.
++            enable_language(OBJC)
++            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m)
++            set_source_files_properties(${IOS_UIKIT_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
++            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png")
++            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
++            list(APPEND HOST_SOURCES ${IOS_UIKIT_SOURCES} ${IOS_BUNDLE_FILES}
++                 src/ios/ios_bridge.c src/ios/touch_layout.c src/ios/xiso.c)
++        elseif(APPLE)
+             enable_language(OBJC)
+             list(APPEND HOST_SOURCES src/host_macos.m)
+         endif()
+@@ -215,7 +224,19 @@ if(DEFJAM_BUILD_GAME)
+         defjam_app_icon(${PROJECT_NAME})
+         target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp recomp_settings defjam_imgui
+                               SDL3::SDL3 Vulkan::Vulkan ${CMAKE_DL_LIBS} m)
+-        if(APPLE)
++        if(IOS)
++            # SDL finds the Vulkan entry point in the program itself, where MoltenVK is linked in;
++            # nothing else refers to it, so the linker is told to bring it and to export it.
++            target_link_libraries(${PROJECT_NAME} PRIVATE "-framework UIKit" "-framework Foundation"
++                "-framework GameController" "-framework UniformTypeIdentifiers" "-framework Metal"
++                "-framework QuartzCore" "-framework IOSurface" "-framework CoreGraphics" c++)
++            target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,_vkGetInstanceProcAddr -Wl,-export_dynamic)
++            target_include_directories(${PROJECT_NAME} PRIVATE ${XBOXRECOMP_DIR}/src/input)
++            set_target_properties(${PROJECT_NAME} PROPERTIES
++                MACOSX_BUNDLE TRUE
++                OUTPUT_NAME DefJam
++                MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist")
++        elseif(APPLE)
+             # Shift held at start-up (src/host_posix.c) is read from the window server.
+             target_link_libraries(${PROJECT_NAME} PRIVATE "-framework ApplicationServices" "-framework AppKit")
+             # SDL opens the Vulkan loader by name, and macOS's search does not
+diff --git a/src/hooks/pc_input.c b/src/hooks/pc_input.c
+index fd81962..e3ff88a 100644
+--- a/src/hooks/pc_input.c
++++ b/src/hooks/pc_input.c
+@@ -32,6 +32,14 @@
+ 
+ /* ---- the settings table ----------------------------------------------------- */
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++#define KEYBOARD_PLAYER_DEFAULT 2       /* merge: the touch buttons are player 1, with or without a pad */
++#else
++#define KEYBOARD_PLAYER_DEFAULT 0
++#endif
+ static const char *const k_keyboard_player[] = { "auto", "off", "merge", "1", "2", "3", "4", NULL };
+ static const char *const k_backend[] = { "sdl", "xinput", NULL };
+ static const char *const k_stick[] = { "left", "right", "none", NULL };
+@@ -78,7 +86,7 @@ size_t pc_input_settings(RecompSetting *out, size_t max)
+     memset(out, 0, sizeof(*out) * 64);
+ 
+ #define ADD(...) do { RecompSetting s_ = { __VA_ARGS__ }; out[n++] = s_; } while (0)
+-    ADD("input", "keyboard_player", RECOMP_SETTING_ENUM, 0, 0, 0, k_keyboard_player, "RECOMP_KEYBOARD_PLAYER",
++    ADD("input", "keyboard_player", RECOMP_SETTING_ENUM, KEYBOARD_PLAYER_DEFAULT, 0, 0, k_keyboard_player, "RECOMP_KEYBOARD_PLAYER",
+         RECOMP_SETTING_RESTART,
+         "How the keyboard and mouse play: auto makes them their own player after the pads (player 1 when no pad "
+         "is connected); off; merge adds them to player 1's pad; 1 to 4 picks the player.");
+@@ -148,7 +156,7 @@ static void build_config(InputHostConfig *cfg)
+         INPUT_HOST_KEYBOARD_AUTO, INPUT_HOST_KEYBOARD_OFF, INPUT_HOST_KEYBOARD_MERGE,
+         INPUT_HOST_KEYBOARD_SLOT1, INPUT_HOST_KEYBOARD_SLOT2, INPUT_HOST_KEYBOARD_SLOT3,
+         INPUT_HOST_KEYBOARD_SLOT4 };
+-    int mode = geti("input", "keyboard_player", 0), i;
++    int mode = geti("input", "keyboard_player", KEYBOARD_PLAYER_DEFAULT), i;
+     char text[RECOMP_SETTING_TEXT_MAX];
+ 
+     xbox_HostInputDefaults(cfg);
+diff --git a/src/hooks/pc_settings.c b/src/hooks/pc_settings.c
+index 26a7e5f..922c373 100644
+--- a/src/hooks/pc_settings.c
++++ b/src/hooks/pc_settings.c
+@@ -157,6 +157,7 @@ static int program_dir(char *out, size_t size)
+ #include <sys/stat.h>
+ #if defined(__APPLE__)
+ #include <mach-o/dyld.h>
++#include <TargetConditionals.h>
+ #endif
+ 
+ static int file_exists(const char *path)
+@@ -406,6 +407,12 @@ static void run_launcher_if_wanted(void)
+     int force = has_arg("--launcher");
+     int no = has_arg("--no-launcher");
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    /* The setup screen (src/ios) comes first here, and the overlay has the settings. */
++    (void)settings; (void)test_run; (void)force; (void)no;
++    return;
++#endif
++
+     /* Nothing to show it in without a display; the game itself then runs off screen. */
+     if (!host_posix_have_video())
+         return;
+diff --git a/src/hooks/pc_ui.cpp b/src/hooks/pc_ui.cpp
+index f04c5bc..e0f308c 100644
+--- a/src/hooks/pc_ui.cpp
++++ b/src/hooks/pc_ui.cpp
+@@ -26,6 +26,9 @@
+ #include <spawn.h>
+ #include <unistd.h>
+ #endif
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #if defined(PCUI_WIN32)
+ #include <d3d11.h>
+ #else
+@@ -3246,6 +3249,7 @@ namespace {
+ 
+ std::atomic<bool> g_open(false);
+ std::atomic<bool> g_toggle(false);
++std::atomic<bool> g_wants_text(false);
+ bool g_just_opened = false;
+ bool g_ready = false;               // the context and backends exist (under the lock)
+ #if defined(_WIN32)
+@@ -3456,6 +3460,8 @@ extern "C" void pc_ui_set_window(HWND window) { g_window = window; }
+ #endif
+ 
+ extern "C" int pc_ui_overlay_open(void) { return g_open.load() ? 1 : 0; }
++extern "C" void pc_ui_request_toggle(void) { g_toggle = true; }
++extern "C" int pc_ui_wants_text(void) { return g_wants_text.load() ? 1 : 0; }
+ 
+ extern "C" void pc_ui_apply_settings(void)
+ {
+@@ -3779,7 +3785,11 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
+     g_frame_w = f->width;
+     g_frame_h = f->height;
+     {
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++        float h = f->height / 560.0f;       // a phone's screen is small: text a finger can hit
++#else
+         float h = f->height / 960.0f;
++#endif
+         ui_set_extra_scale(h < 1.0f ? 1.0f : h > 2.4f ? 2.4f : h);
+     }
+     ui_apply_scale(nullptr);
+@@ -3818,6 +3828,7 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
+             close_request = true;
+     }
+ 
++    g_wants_text = open && ImGui::GetIO().WantTextInput;
+     ImGui::Render();
+     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)f->command_buffer);
+     if (close_request) set_open(false);
+diff --git a/src/hooks/pc_ui.h b/src/hooks/pc_ui.h
+index a7e4231..8ff683f 100644
+--- a/src/hooks/pc_ui.h
++++ b/src/hooks/pc_ui.h
+@@ -65,6 +65,10 @@ int pc_launcher_run(void);
+ int pc_ui_sdl_event(const void *event, float window_width, float window_height);
+ 
+ int  pc_ui_overlay_open(void);
++/* Open or close the overlay at its next frame, as its key does (the iOS settings button). */
++void pc_ui_request_toggle(void);
++/* Whether a text box in the overlay has the focus, so an on-screen keyboard is wanted. */
++int  pc_ui_wants_text(void);
+ void pc_ui_apply_settings(void);
+ 
+ /* Hand the overlay to the toolkit's Vulkan present step (d3d8_vk_set_overlay). */
+diff --git a/src/host_posix.c b/src/host_posix.c
+index 5825d60..4f50b4a 100644
+--- a/src/host_posix.c
++++ b/src/host_posix.c
+@@ -25,6 +25,12 @@
+ #include <SDL3/SDL.h>
+ #include <SDL3/SDL_vulkan.h>
+ #ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++#define HOST_IOS 1
++#include "ios/ios_bridge.h"
++#elif defined(__APPLE__)
+ #include <ApplicationServices/ApplicationServices.h>
+ #endif
+ 
+@@ -119,7 +125,7 @@ typedef struct { int w, h; } DisplaySize;
+ static void display_size_main(void *arg)
+ {
+     DisplaySize *d = arg;
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(HOST_IOS)
+     /* Fullscreen Cocoa content excludes the camera/menu strip on notched
+      * screens. Use that screen shape in windowed mode too: the canvas is fixed
+      * for the run, so entering fullscreen later must keep the same framing. */
+@@ -132,6 +138,14 @@ static void display_size_main(void *arg)
+         d->w = m->w;
+         d->h = m->h;
+     }
++#ifdef HOST_IOS
++    /* The app is landscape only; the mode may still describe the device held upright. */
++    if (d->w < d->h) {
++        int t = d->w;
++        d->w = d->h;
++        d->h = t;
++    }
++#endif
+ }
+ int host_posix_display_size(int *w, int *h)
+ {
+@@ -150,7 +164,7 @@ int host_posix_display_size(int *w, int *h)
+  * it is held at start-up. */
+ int host_posix_shift_held(void)
+ {
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(HOST_IOS)
+     return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskShift) != 0;
+ #else
+     return s_have_video && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+@@ -167,6 +181,9 @@ static void make_window_main(void *arg)
+ 
+     s_window = SDL_CreateWindow(r->title, r->w, r->h,
+                                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
++#ifdef HOST_IOS
++                                | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS   /* no status bar */
++#endif
+                                 | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+     if (!s_window) {
+         fprintf(stderr, "[HOST] no window: %s\n", SDL_GetError());
+@@ -191,6 +208,10 @@ static void make_window_main(void *arg)
+     }
+     if (pc_startup_progress_had_focus())
+         SDL_RaiseWindow(s_window);
++#ifdef HOST_IOS
++    ios_touch_attach(SDL_GetPointerProperty(SDL_GetWindowProperties(s_window),
++                                            SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL));
++#endif
+     refresh_drawable();
+ }
+ 
+@@ -306,6 +327,14 @@ static void overlay_changed_main(int open)
+ {
+     if (!s_window)
+         return;
++#ifdef HOST_IOS
++    /* The touch buttons make way for the settings screen. The on-screen keyboard covers
++     * half of it, so it comes up only for a text box (ios_step). */
++    ios_touch_overlay_open(open);
++    if (!open)
++        SDL_StopTextInput(s_window);
++    return;
++#endif
+     if (open) {
+         SDL_ShowCursor();
+         SDL_StartTextInput(s_window);
+@@ -387,6 +416,117 @@ static void key_to_input(SDL_Scancode sc, int down)
+         pc_input_host_key(vk, down);
+ }
+ 
++#ifdef HOST_IOS
++/* ── iOS: the background, and fingers on the settings screen ───────────── */
++
++/* iOS ends an app that uses the GPU in the background, and tells it of the move only while the
++ * delegate's call runs, so this is an event watch and not a case in handle_event. */
++static bool SDLCALL ios_lifecycle(void *unused, SDL_Event *ev)
++{
++    (void)unused;
++    if (ev->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
++        fflush(stdout);
++        fflush(stderr);
++        d3d8_vk_set_suspended(1);
++        save_activity_wait_idle(2000);
++    } else if (ev->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
++        d3d8_vk_set_suspended(0);
++    }
++    return true;
++}
++
++static void ios_mouse(Uint32 type, float x, float y, float wheel)
++{
++    SDL_Event ev;
++    int w = 0, h = 0;
++
++    SDL_zero(ev);
++    ev.type = type;
++    if (type == SDL_EVENT_MOUSE_MOTION) {
++        ev.motion.x = x;
++        ev.motion.y = y;
++    } else if (type == SDL_EVENT_MOUSE_WHEEL) {
++        ev.wheel.y = wheel;
++    } else {
++        ev.button.button = SDL_BUTTON_LEFT;
++        ev.button.x = x;
++        ev.button.y = y;
++    }
++    SDL_GetWindowSize(s_window, &w, &h);
++    pc_ui_sdl_event(&ev, (float)w, (float)h);
++}
++
++/* One finger on the settings screen, as the mouse it was made for: a tap clicks, moving up or
++ * down scrolls, moving sideways drags (sliders). */
++static void ios_finger(const SDL_Event *ev)
++{
++    enum { UP, UNDECIDED, SCROLL, DRAG };
++    static int state;
++    static SDL_FingerID finger;
++    static float x0, y0, last_y;
++    int w = 0, h = 0;
++    float x, y;
++
++    if (!s_window)
++        return;
++    if (!pc_ui_overlay_open()) {
++        state = UP;
++        return;
++    }
++    if (state != UP && ev->tfinger.fingerID != finger)
++        return;
++    SDL_GetWindowSize(s_window, &w, &h);
++    x = ev->tfinger.x * (float)w;
++    y = ev->tfinger.y * (float)h;
++    if (ev->type == SDL_EVENT_FINGER_DOWN) {
++        state = UNDECIDED;
++        finger = ev->tfinger.fingerID;
++        x0 = x;
++        y0 = last_y = y;
++        ios_mouse(SDL_EVENT_MOUSE_MOTION, x, y, 0);
++        return;
++    }
++    if (state == UP)
++        return;
++    if (ev->type == SDL_EVENT_FINGER_MOTION) {
++        if (state == UNDECIDED) {
++            float dx = SDL_fabsf(x - x0), dy = SDL_fabsf(y - y0);
++            if (dx < 8 && dy < 8)
++                return;
++            state = dy > dx ? SCROLL : DRAG;
++            if (state == DRAG)
++                ios_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0, 0);
++        }
++        if (state == DRAG)
++            ios_mouse(SDL_EVENT_MOUSE_MOTION, x, y, 0);
++        else
++            ios_mouse(SDL_EVENT_MOUSE_WHEEL, 0, 0, (y - last_y) / 40.0f);
++        last_y = y;
++        return;
++    }
++    /* Lifted, or taken away by the system (no click then). */
++    if (state == UNDECIDED && ev->type == SDL_EVENT_FINGER_UP) {
++        ios_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0, 0);
++        ios_mouse(SDL_EVENT_MOUSE_BUTTON_UP, x0, y0, 0);
++    } else if (state == DRAG) {
++        ios_mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y, 0);
++    }
++    state = UP;
++}
++
++/* Every turn of the first thread's loop. */
++static void ios_step(void)
++{
++    bool want = s_window && pc_ui_overlay_open() && pc_ui_wants_text();
++
++    if (s_window && want != SDL_TextInputActive(s_window)) {
++        if (want) SDL_StartTextInput(s_window); else SDL_StopTextInput(s_window);
++    }
++    if (ios_touch_take_settings_tap())
++        pc_ui_request_toggle();
++}
++#endif
++
+ static void handle_event(const SDL_Event *ev)
+ {
+     if (ev->type == s_call_event) {
+@@ -414,6 +554,13 @@ static void handle_event(const SDL_Event *ev)
+         s_startup_event(ev, s_startup_event_arg);
+         return;
+     }
++#ifdef HOST_IOS
++    if (ev->type == SDL_EVENT_FINGER_DOWN || ev->type == SDL_EVENT_FINGER_UP
++            || ev->type == SDL_EVENT_FINGER_MOTION || ev->type == SDL_EVENT_FINGER_CANCELED) {
++        ios_finger(ev);
++        return;
++    }
++#endif
+     /* The overlay's own key, a key being learned for a binding, and (while it is up) the
+      * pointer and typing. The window's events are in points; the overlay says what it needs. */
+     switch (ev->type) {
+@@ -611,6 +758,13 @@ int host_posix_run(int (*game_main)(void))
+      * loader resolves for this executable's architecture. */
+     if (!getenv("SDL_VULKAN_LIBRARY"))
+         SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, DEFJAM_VULKAN_LIBRARY);
++#endif
++#ifdef HOST_IOS
++    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");      /* ios_finger does it */
++    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
++    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2"); /* a swipe at the edge needs a second one */
++    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");   /* sound with the silent switch on */
++    SDL_AddEventWatch(ios_lifecycle, NULL);
+ #endif
+     if (getenv("RECOMP_HEADLESS") || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+         if (!getenv("RECOMP_HEADLESS"))
+@@ -641,6 +795,9 @@ int host_posix_run(int (*game_main)(void))
+         if (SDL_WaitEventTimeout(&ev, s_script_n ? 10 : 100))
+             handle_event(&ev);
+         script_step();
++#ifdef HOST_IOS
++        ios_step();
++#endif
+     }
+     pthread_join(th, NULL);
+     SDL_Quit();
+diff --git a/src/main.c b/src/main.c
+index 7f2176c..e5fd0a1 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -59,6 +59,13 @@
+ #if !defined(_WIN32)
+ #include <SDL3/SDL_messagebox.h>
+ #endif
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#include <SDL3/SDL_main.h>      /* main becomes SDL_main, called once UIKit is up */
++#include "ios/ios_bridge.h"
++#endif
++#endif
+ 
+ /* xboxrecomp runtime headers */
+ #include <xbox/xboxrecomp.h>
+@@ -971,6 +978,19 @@ int main(int argc, char **argv)
+ #else
+     s_process_start = pc_startup_now();
+     pc_settings_set_args(argc, argv);
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    {
++        int host_posix_run(int (*game_main)(void));
++        int result;
++        /* The game's own files first: brings them in from a disc image when they are missing,
++         * and makes the app's Documents folder current. */
++        ios_setup_run();
++        result = host_posix_run(host_main);
++        fflush(stdout);
++        fflush(stderr);
++        _Exit(result);          /* returning would leave UIKit running with nothing to show */
++    }
++#endif
+     {
+         /* The window, if there is one, needs this thread; see host_posix.c. */
+         int host_posix_run(int (*game_main)(void));
