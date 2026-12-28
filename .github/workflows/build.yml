@@ -1,0 +1,67 @@
+# Builds the unsigned app from the owner's own default.xbe, for the owner's own use.
+# default.xbe comes from the release game-files in RELEASE_REPO, and the app goes to a new release there. That repository
+# is private: the app and the build log hold game code, so neither is ever printed or kept here.
+# RELEASE_TOKEN: a token that reads and writes releases (Contents) in RELEASE_REPO.
+name: Build IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build
+env:
+  RELEASE_REPO: jamesmith97/defjam-build
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    steps:
+      - name: Are the token and default.xbe there?
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::The secret RELEASE_TOKEN is not set"; exit 1; }
+          gh release view game-files --repo "$RELEASE_REPO" --json assets --jq '.assets[].name' | grep -qx default.xbe \
+            || { echo "::error::The release game-files has no default.xbe, or the token cannot read it"; exit 1; }
+  build:
+    needs: inputs
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools and source
+        run: |
+          echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
+          command -v ninja > /dev/null || brew install -q ninja
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pyxbe capstone
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          bash build/fetch.sh "$RUNNER_TEMP/src"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/deps
+          key: deps-${{ hashFiles('build/pins.sh', 'build/deps.sh') }}
+      - name: Libraries
+        run: bash build/deps.sh "$RUNNER_TEMP/deps" > "$RUNNER_TEMP/deps.log" 2>&1 || { tail -80 "$RUNNER_TEMP/deps.log"; exit 1; }
+      - name: Translate the game
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          gh release download game-files --repo "$RELEASE_REPO" --pattern default.xbe --dir "$RUNNER_TEMP/game"
+          bash build/lift.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/game/default.xbe" > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { echo "::error::The translation failed; its log is in the private release"; exit 1; }
+      - name: Build
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          bash build/app.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/deps" "$RUNNER_TEMP/DefJam.ipa" >> "$RUNNER_TEMP/build.log" 2>&1 \
+            || { echo "::error::The build failed; its log is in the private release"; exit 1; }
+      - name: Send the app and log to the private release
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP"; files=()
+          for f in DefJam.ipa build.log; do [ -f "$f" ] && files+=("$f"); done
+          [ ${#files[@]} -gt 0 ] || exit 0
+          gh release create "build-$GITHUB_RUN_NUMBER" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
+            --title "Def Jam iOS build $GITHUB_RUN_NUMBER" --notes "Unsigned app for the owner's own use; not for sharing."
