@@ -76,7 +76,8 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           cd "$RUNNER_TEMP"; files=()
-          for f in DefJam.ipa build.log; do [ -f "$f" ] && files+=("$f"); done
+          [ ! -f DefJam.ipa ] || mv DefJam.ipa "DefJam-build-$GITHUB_RUN_NUMBER.ipa"
+          for f in "DefJam-build-$GITHUB_RUN_NUMBER.ipa" build.log; do [ -f "$f" ] && files+=("$f"); done
           [ ${#files[@]} -gt 0 ] || exit 0
           gh release create "build-$GITHUB_RUN_NUMBER" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
             --title "Def Jam iOS build $GITHUB_RUN_NUMBER" --notes "Unsigned app for the owner's own use; not for sharing."
