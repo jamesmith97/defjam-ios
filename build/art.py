@@ -3,6 +3,7 @@
 
 The artwork is the game's own (branding/README.md there says whose), so this repository keeps no copy.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,9 @@ out.mkdir(parents=True, exist_ok=True)
 plate = Image.open(src / 'branding/icon/png/defjam-1024.png').convert('RGBA').resize((1240, 1240), Image.LANCZOS)
 icon = Image.new('RGBA', (1024, 1024), (16, 16, 18, 255))
 icon.alpha_composite(plate.crop((108, 108, 1132, 1132)))
+# A square picture named by APP_ICON takes its place (build.yml: disc/icon.png in the private repository).
+if os.environ.get('APP_ICON'):
+    icon = Image.open(os.environ['APP_ICON'])
 icon = icon.convert('RGB')
 for name, size in (('AppIcon60x60@2x', 120), ('AppIcon60x60@3x', 180),
                    ('AppIcon76x76@2x~ipad', 152), ('AppIcon83.5x83.5@2x~ipad', 167)):
