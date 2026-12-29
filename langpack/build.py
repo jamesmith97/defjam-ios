@@ -55,7 +55,13 @@ FIGHT_FONTS = {
     'TrGthX10.xfn': ('kanit-bold', 20, 1.6),
     'ErrorMsg.xfn': ('noto', 19, 0),
     'ErrorTit.xfn': ('kanit-bold', 21, 0),
+    # the pause menu's own three: labels, its title, and YES / NO
+    'trade12.xfn': ('noto-condensed', 17, 0),
+    'ferrob.xfn': ('kanit-extrabold', 34, 0),
+    'TrGth32.xfn': ('kanit-bold', 40, 0),
 }
+# big fonts that only ever show these strings carry just the letters in them
+FIGHT_ONLY = {'ferrob.xfn': ('GAME PAUSED',), 'TrGth32.xfn': ('YES', 'NO', 'Yes', 'No')}
 
 
 # ---- text ----
@@ -315,6 +321,8 @@ def bitmap(thai, text, ppem, edge, ramp):
 def extend_bitmap_font(data, thai, glyphs, ppem, edge):
     count, = struct.unpack_from('<H', data, 10)
     chars, kern, shape = struct.unpack_from('<III', data, 20)
+    record = '<HBBHHBbbB' if data[14] == 1 else '<HBBHHBbbBHH'       # small records: advance in a byte, no kern index
+    stride = struct.calcsize(record)
     kind, w, h = data[shape], *struct.unpack_from('<HH', data, shape + 4)
     following = shape + int.from_bytes(data[shape + 1:shape + 4], 'little')
     tail = data[following:]
@@ -340,10 +348,13 @@ def extend_bitmap_font(data, thai, glyphs, ppem, edge):
         height = 1 << (height - 1).bit_length()
     sheet = Image.new('L', (width, height))
     sheet.paste(Image.frombytes('L', (w, h), raw), (0, 0))
-    records = [data[chars + 16 * i:chars + 16 * i + 16] for i in range(count)]
+    records = [data[chars + stride * i:chars + stride * (i + 1)] for i in range(count)]
     for code, (px, gw, gh, xoff, yoff, advance) in drawn.items():
         sheet.paste(Image.frombytes('L', (gw, gh), px), placed[code])
-        records.append(struct.pack('<HBBHHBbbBHH', code, gw, gh, *placed[code], 0, xoff, yoff, 0, 0, advance))
+        if stride == 12:
+            records.append(struct.pack(record, code, gw, gh, *placed[code], advance, xoff, yoff, 0))
+        else:
+            records.append(struct.pack(record, code, gw, gh, *placed[code], 0, xoff, yoff, 0, 0, advance))
     records.sort(key=lambda r: struct.unpack_from('<H', r)[0])
     linear = sheet.tobytes()
     if kind == 0x7b:
@@ -357,7 +368,7 @@ def extend_bitmap_font(data, thai, glyphs, ppem, edge):
     # The two tables keep their order; the image data must start on a 128-byte boundary.
     kern_bytes = data[kern:shape] if kern else b''
     if kern:        # drop the padding that aligned the old image
-        kern_bytes = kern_bytes[:kern_length(data, kern, chars, count)]
+        kern_bytes = kern_bytes[:kern_length(data, kern, chars, count, stride)]
     out = bytearray(data[:chars]) + b''.join(records)
     new_kern = 0
     if kern:
@@ -379,10 +390,10 @@ def extend_bitmap_font(data, thai, glyphs, ppem, edge):
     return bytes(out), (width, height), sheet
 
 
-def kern_length(data, kern, chars, count):
+def kern_length(data, kern, chars, count, stride):
     """Pairs are 4 bytes after an 8-byte head; the glyph records say how many each uses."""
     last = 0
-    for i in range(count):
+    for i in range(count if stride == 16 else 0):
         n, first = struct.unpack_from('<BH', data, chars + 16 * i + 11)
         last = max(last, first + n)
     return 8 + 4 * max(last, struct.unpack_from('<I', data, kern)[0])
@@ -440,7 +451,11 @@ def main():
     fight_new = {}
     preview = Path(sys.argv[5]) if len(sys.argv) > 5 else None
     for name, (face, ppem, edge) in FIGHT_FONTS.items():
-        fight_new[name], size, sheet = extend_bitmap_font(entry(fight, name), thai[face], glyphs, ppem, edge)
+        shown = glyphs
+        if name in FIGHT_ONLY:
+            used = {ord(c) for old, new in zip(english, texts) if new and old in FIGHT_ONLY[name] for c in new}
+            shown = {code: text for code, text in glyphs.items() if code in used}
+        fight_new[name], size, sheet = extend_bitmap_font(entry(fight, name), thai[face], shown, ppem, edge)
         print(f'{name}: {size[0]}x{size[1]}')
         if preview:
             sheet.save(preview / f'{name}.png')
