@@ -96,7 +96,12 @@ start -AppleLanguages '(th)'; shot launcher-unpacked 6
 n=$(find "$docs/game" -type f | wc -l | tr -d ' ')
 [ "$n" = 118 ] || { echo "$n files were unpacked, not 118"; failed=1; }
 rm "$docs/game.iso"
+mkdir -p "$docs/logs"
+for t in 1 2 3; do echo "out $t" > "$docs/logs/run-20270101-00000$t.log"; echo "err $t" > "$docs/logs/run-20270101-00000$t.log.err"; done
 start -AppleLanguages '(th)'; shot launcher-ready 5
+grep -q 'out 3' "$docs/logs/DefJam-log-1-latest.txt" && grep -q 'err 3' "$docs/logs/DefJam-log-1-latest.txt" \
+  && grep -q 'err 2' "$docs/logs/DefJam-log-2-previous.txt" || { echo "the two logs are wrong"; ls "$docs/logs"; failed=1; }
+cat "$docs/logs/DefJam-log-1-latest.txt"
 ls "$docs"
 xcrun simctl shutdown "$dev"
 rm -rf "$work"

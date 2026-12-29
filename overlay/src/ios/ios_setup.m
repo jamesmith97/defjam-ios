@@ -14,6 +14,7 @@
 
 #include <fcntl.h>
 #include <stdatomic.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include "ios_bridge.h"
@@ -88,6 +89,61 @@ static NSString *find_iso(void)
         if ([name.pathExtension.lowercaseString isEqualToString:@"iso"])
             return [documents() stringByAppendingPathComponent:name];
     return nil;
+}
+
+/* Each run of the game leaves logs/run-<time>.log and .log.err. The player gets the last two runs as one
+ * file each, in logs/ too: 1 is the latest, 2 the one before, still there after the app was opened again. */
+static NSArray<NSURL *> *write_logs(void)
+{
+    static NSString *const name[] = { @"DefJam-log-1-latest.txt", @"DefJam-log-2-previous.txt" };
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = [documents() stringByAppendingPathComponent:@"logs"];
+    NSMutableArray<NSString *> *runs = [NSMutableArray array];
+    NSMutableArray<NSURL *> *made = [NSMutableArray array];
+    struct utsname phone;
+
+    uname(&phone);
+    for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:nil])
+        if ([n hasPrefix:@"run-"] && [n hasSuffix:@".log"])
+            [runs addObject:n];
+    [runs sortUsingSelector:@selector(compare:)];
+    for (NSUInteger i = 0; i < 2; i++) {
+        NSString *to = [dir stringByAppendingPathComponent:name[i]];
+        if (i >= runs.count) {
+            [fm removeItemAtPath:to error:nil];
+            continue;
+        }
+        NSString *run = [dir stringByAppendingPathComponent:runs[runs.count - 1 - i]];
+        NSMutableData *all = [[NSString stringWithFormat:@"%@\nApp now: build %@ on %s, iOS %@\n", run.lastPathComponent,
+            [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"], phone.machine,
+            UIDevice.currentDevice.systemVersion] dataUsingEncoding:NSUTF8StringEncoding].mutableCopy;
+        for (NSString *part in @[ run, [run stringByAppendingString:@".err"] ]) {
+            NSData *d = [NSData dataWithContentsOfFile:part options:NSDataReadingMappedIfSafe error:nil];
+            [all appendData:[[NSString stringWithFormat:@"\n===== %@ (%lu bytes)\n", part.pathExtension, (unsigned long)d.length]
+                             dataUsingEncoding:NSUTF8StringEncoding]];
+            if (d) [all appendData:d];
+        }
+        if ([all writeToFile:to atomically:YES])
+            [made addObject:[NSURL fileURLWithPath:to]];
+    }
+    return made;
+}
+
+/* The runtime buffers its log. An app that is swiped away gets no chance to write the rest, so this does
+ * every second and whenever the app is left. */
+static void keep_log_written(void)
+{
+    static dispatch_source_t timer;
+
+    if (timer)
+        return;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_SEC / 4);
+    dispatch_source_set_event_handler(timer, ^{ fflush(stdout); fflush(stderr); });
+    dispatch_resume(timer);
+    for (NSNotificationName n in @[ UIApplicationWillResignActiveNotification, UIApplicationWillTerminateNotification ])
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil
+                                                    usingBlock:^(NSNotification *note) { fflush(stdout); fflush(stderr); }];
 }
 
 /* What the panel says about the game and the phone. */
@@ -594,16 +650,10 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     [self presentViewController:p animated:YES completion:nil];
 }
 
-/* The last run's log, to wherever the player sends it. */
+/* The logs of the last two runs, to wherever the player sends them. */
 - (void)shareLog:(UIButton *)from
 {
-    NSString *dir = [documents() stringByAppendingPathComponent:@"logs"];
-    NSArray<NSString *> *names = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]
-                                  sortedArrayUsingSelector:@selector(compare:)];
-    NSMutableArray<NSURL *> *items = [NSMutableArray array];
-    for (NSString *n in names.reverseObjectEnumerator)
-        if ([n hasPrefix:@"run-"] && items.count < 2)
-            [items addObject:[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:n]]];
+    NSArray<NSURL *> *items = write_logs();
     if (!items.count) {
         UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"ยังไม่มี log", @"No log yet")
             message:T(@"เปิดเกมก่อนหนึ่งครั้ง แล้วกลับมาส่ง log ที่นี่", @"Start the game once, then come back to send its log.")
@@ -793,6 +843,7 @@ void ios_setup_run(void)
         chdir(docs.fileSystemRepresentation);
         setenv("DEFJAM_DATA", docs.fileSystemRepresentation, 1);
         prune_logs();
+        write_logs();           /* for a player who looks in the Files app */
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
             if ([s isKindOfClass:UIWindowScene.class])
                 s_window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)s];
@@ -814,6 +865,7 @@ void ios_setup_dismiss(void)
 {
     UIWindow *window = s_window;
 
+    keep_log_written();
     s_window = nil;
     if (!window)
         return;
