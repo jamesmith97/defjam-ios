@@ -124,6 +124,13 @@ static NSArray<NSURL *> *write_logs(void)
                              dataUsingEncoding:NSUTF8StringEncoding]];
             if (d) [all appendData:d];
         }
+        if (i == 0) {           /* what the mod helper said last: it runs in the launcher, before any log */
+            NSData *d = [NSData dataWithContentsOfFile:[documents() stringByAppendingPathComponent:@"mod-manager/progress.ini"]];
+            if (d.length && d.length < 64 << 10) {
+                [all appendData:[@"\n===== mods\n" dataUsingEncoding:NSUTF8StringEncoding]];
+                [all appendData:d];
+            }
+        }
         if ([all writeToFile:to atomically:YES])
             [made addObject:[NSURL fileURLWithPath:to]];
     }

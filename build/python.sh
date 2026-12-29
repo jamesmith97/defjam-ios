@@ -62,6 +62,27 @@ done
 cp -R "$src/setup" "$out/app/helper/"
 rm -rf "$out/app/helper/setup/__pycache__"
 cp -R "$src/config/mods" "$src"/config/fighter-*.json "$out/app/helper/config/"
+# The fighter helper marks what it makes with a hash of these sources, and stops when one is missing. A name
+# that starts with a dot could get lost when the app is signed again, so .gitmodules goes in without it.
+mkdir -p "$out/app/helper/src/hooks" "$out/app/helper/src/patches"
+cp "$src/src/recomp_manual.c" "$out/app/helper/src/"
+cp "$src"/src/hooks/fighter_*.[ch] "$out/app/helper/src/hooks/"
+cp "$src"/src/patches/fighter_*.[ch] "$out/app/helper/src/patches/"
+cp "$src/CMakeLists.txt" "$out/app/helper/"
+cp "$src/.gitmodules" "$out/app/helper/gitmodules"
+python3 - "$out/app/helper/setup/fighter_cache.py" <<'PY'
+import sys
+with open(sys.argv[1], encoding='utf-8') as f:
+    text = f.read()
+assert text.count("'.gitmodules'") == 1
+with open(sys.argv[1], 'w', encoding='utf-8') as f:
+    f.write(text.replace("'.gitmodules'", "'gitmodules'"))
+PY
+for py in python3.13 python3; do
+  "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2> /dev/null || continue
+  "$py" -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import fighter_cache; fighter_cache.compiler_identity()' "$out/app/helper/setup"
+  break
+done
 # Compiled ahead, since the app's folder is read-only: only the same Python can do it.
 if command -v python3.13 > /dev/null; then
   python3.13 -m compileall -q --invalidation-mode unchecked-hash -s "$out/app" "$lib" "$out/app/helper/setup" || true
