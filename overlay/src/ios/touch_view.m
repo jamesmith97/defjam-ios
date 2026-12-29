@@ -337,7 +337,7 @@ void ios_touch_attach(void *ui_window)
         s_stats = [DJPerformanceHUD new];
     [root addSubview:s_stats];              /* under the buttons */
     [root addSubview:s_view];
-    if (s_panel)
+    if (s_panel.superview)
         [root bringSubviewToFront:s_panel];
     ios_setup_dismiss();
     [s_view checkPads];
@@ -360,7 +360,7 @@ void ios_settings_open(void)
 {
     UIView *root = s_view.superview;
 
-    if (!root || s_panel)
+    if (!root || s_panel.superview)
         return;
     if (s_view.overlayOpen) {
         s_settings_tap = 1;

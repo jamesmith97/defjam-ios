@@ -13,24 +13,33 @@
 #include "ios/touch_layout.h"
 #import "ios/touch_view.h"
 
-/* The settings the launcher offers, as src/hooks/pc_settings_catalog.c lists them. */
+/* The settings the launcher and the gear offer, as src/hooks/pc_settings_catalog.c lists them. */
+static const char *const k_any[] = { "0", "1", "2", "3", "4", "5", "6", NULL };
 static const char *const k_aspect[] = { "4:3", "stretch", "widescreen (auto)", "16:9", NULL };
-static const char *const k_msaa[] = { "off", "2x", "4x", "8x", NULL };
-static const char *const k_aniso[] = { "off", "2x", "4x", "8x", "16x", NULL };
-static const char *const k_sizes[] = { "normal", "large", "extra large", NULL };
+#define ENUM(section, key, def) { section, key, RECOMP_SETTING_ENUM, def, 0, 0, k_any }
+#define BOOL_(section, key, def) { section, key, RECOMP_SETTING_BOOL, def }
+#define INT_(section, key, def, low, high) { section, key, RECOMP_SETTING_INT, def, low, high }
+#define PAD(key, def) { "gamepad", key, RECOMP_SETTING_STRING, .def_text = def }
 static RecompSetting s_table[] = {
     { "display", "aspect", RECOMP_SETTING_ENUM, 2, 0, 0, k_aspect },
-    { "display", "render_scale", RECOMP_SETTING_INT, 2, 1, 4 },
-    { "display", "msaa", RECOMP_SETTING_ENUM, 0, 0, 0, k_msaa },
-    { "display", "anisotropy", RECOMP_SETTING_ENUM, 0, 0, 0, k_aniso },
-    { "display", "brightness", RECOMP_SETTING_INT, 100, 50, 200 },
-    { "display", "vignette", RECOMP_SETTING_BOOL, 1 },
-    { "display", "scratches", RECOMP_SETTING_BOOL, 1 },
-    { "language", "subtitle_size", RECOMP_SETTING_ENUM, 0, 0, 0, k_sizes },
-    { "textures", "enabled", RECOMP_SETTING_BOOL },
-    { "textures", "packs", RECOMP_SETTING_STRING, .def_text = "faithful-hd" },
-    { "textures", "cache_mb", RECOMP_SETTING_INT, 2048, 32, 4096 },
-    { "language", "pack", RECOMP_SETTING_STRING },
+    INT_("display", "render_scale", 2, 1, 4), INT_("display", "brightness", 100, 50, 200),
+    ENUM("display", "msaa", 0), ENUM("display", "anisotropy", 0), ENUM("display", "filter", 0),
+    BOOL_("display", "texture_mips", 0), BOOL_("display", "vsync", 1), BOOL_("display", "vignette", 1),
+    INT_("display", "vignette_strength", 100, 0, 100), INT_("display", "color_tint", 100, 0, 100), BOOL_("display", "scratches", 1),
+    ENUM("display", "widescreen_hud", 0), ENUM("display", "widescreen_cutscenes", 0), ENUM("display", "widescreen_side_fill", 0),
+    INT_("input", "rumble", 100, 0, 100), BOOL_("input", "rumble_on_connect", 1), ENUM("input", "keyboard_player", 0),
+    INT_("gamepad", "left_deadzone", 15, 0, 90), INT_("gamepad", "right_deadzone", 15, 0, 90),
+    INT_("gamepad", "trigger_threshold", 10, 0, 90), ENUM("gamepad", "left_stick", 0), ENUM("gamepad", "right_stick", 1),
+    PAD("dpad_up", "dpad_up"), PAD("start", "start"), PAD("a", "south"), PAD("black", "right_shoulder"),
+    BOOL_("songs", "restored", 1), BOOL_("songs", "custom", 1),
+    ENUM("language", "subtitle_size", 0), ENUM("language", "story_subtitles", 0), ENUM("language", "voice_subtitles", 0),
+    ENUM("language", "game", 0),
+    ENUM("cheats", "infinite_health", 0), ENUM("cheats", "max_blazin", 0), BOOL_("cheats", "no_regen", 0),
+    ENUM("cheats", "fighter_size", 0), BOOL_("cheats", "instant_ko", 0), BOOL_("cheats", "battle_cpu_p1", 0),
+    INT_("cheats", "story_hero", -1, -1, 141), BOOL_("cheats", "story_randomizer", 0), BOOL_("cheats", "story_randomizer_all", 0),
+    BOOL_("cheats", "story_randomizer_native_scaling", 1), BOOL_("debug", "unlock_all", 0), BOOL_("debug", "skip_intro", 0),
+    BOOL_("textures", "enabled", 0), { "textures", "packs", RECOMP_SETTING_STRING, .def_text = "faithful-hd" },
+    INT_("textures", "cache_mb", 2048, 32, 4096), { "language", "pack", RECOMP_SETTING_STRING },
 };
 static char s_path[1024];
 
@@ -89,14 +98,17 @@ static UIView *view_named(UIView *in, NSString *name)
     ios_picture_size(&full[0], &full[1]);
     NSLog(@"PICTURE fits in %d x %d, full %d x %d", fit[0], fit[1], full[0], full[1]);
     [(UIControl *)view_named(root, @"settings-done") sendActionsForControlEvents:UIControlEventTouchUpInside];
-    ios_settings_open();
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"end"])
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            UIView *v = view_named(root, @"display.scratches");
-            while (v && ![v isKindOfClass:UIScrollView.class]) v = v.superview;
-            UIScrollView *s = (UIScrollView *)v;
-            s.contentOffset = CGPointMake(0, s.contentSize.height - s.bounds.size.height);
-        });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        ios_settings_open();
+        for (NSString *arg in NSProcessInfo.processInfo.arguments)
+            if ([arg hasPrefix:@"settings-page-"])
+                [(UIControl *)view_named(root, arg) sendActionsForControlEvents:UIControlEventTouchUpInside];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"end"]) {
+            UIScrollView *s = (UIScrollView *)view_named(root, @"settings-scroll");
+            [root layoutIfNeeded];
+            s.contentOffset = CGPointMake(0, MAX(s.contentSize.height - s.bounds.size.height, 0));
+        }
+    });
 }
 - (void)go:(UIWindowScene *)scene
 {

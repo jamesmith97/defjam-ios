@@ -43,8 +43,10 @@ set=$tk/src/settings
 xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_settings.c" -o "$work/settings.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -c -Wall -DDEFJAM_VERSION='"1.4.0"' -I"$work/py/Python.framework/Headers" -I"$src/src" \
   "$src/src/ios/ios_python.c" -o "$work/python.o" || exit 1
+xcrun --sdk iphonesimulator clang -target "$target" -c -w -I"$tk/src/input" -I"$tk/src" "$tk/src/input/input_map.c" -o "$work/input.o" || exit 1
+xcrun --sdk iphonesimulator clang -target "$target" -c -Wall -I"$src/src" -I"$set" "$here/tests/settings_stubs.c" -o "$work/stubs.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,settings_sheet,performance_hud,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,settings_sheet,performance_hud,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work"/{python,settings,input,stubs}.o \
   -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers -framework PhotosUI \
   -F"$work/py" -framework Python -Wl,-rpath,@executable_path/Frameworks \
   -framework QuartzCore -framework CoreGraphics -lz -o "$app/Preview" || exit 1
@@ -55,12 +57,16 @@ start() { xcrun simctl terminate "$dev" $id > /dev/null 2>&1; xcrun simctl launc
 # The device is upright, so the picture of this landscape app is turned back.
 shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null 2>&1; sips -r 270 "$out/$1.png" > /dev/null; }
 start -AppleLanguages '(th)'; shot launcher-no-game 8
-start pad; shot pad 4
-start settings -AppleLanguages '(th)'; shot settings-game 5
-grep -q '^aspect = stretch' "$(xcrun simctl get_app_container "$dev" $id data)/Documents/settings.ini" \
-  || { echo "the full picture was not saved"; failed=1; }
-start settings end -AppleLanguages '(th)'; shot settings-game-end 5
 start launcher-settings -AppleLanguages '(th)'; shot settings-launcher 5
+start pad; shot pad 4
+echo '<fighter><ID>7</ID><name>x</name><dispname>Test Fighter</dispname></fighter>' > "$work/fighter.xml"
+docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
+mkdir -p "$docs/game" "$docs/song-state"; cp "$work/fighter.xml" "$docs/game/"
+printf 'retail 1\nr01 03 First song - Someone\nr02 06 Second song - Other\n' > "$docs/song-state/TOTO.txt"
+for p in 0 1 2 3 4 5; do start settings settings-page-$p -AppleLanguages '(th)'; shot settings-$p 4; done
+for p in 1 2 4; do start settings settings-page-$p end -AppleLanguages '(th)'; shot settings-$p-end 4; done
+grep -q '^aspect = stretch' "$docs/settings.ini" || { echo "the full picture was not saved"; failed=1; }
+rm -rf "$docs/game" "$docs/song-state"
 start support; shot support 6
 start report -AppleLanguages '(th)'; shot report 8
 if [ -n "${REPORT_URL:-}" ]; then start report send -AppleLanguages '(th)'; shot report-sent 12; fi
