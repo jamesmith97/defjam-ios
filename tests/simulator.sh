@@ -34,6 +34,7 @@ done
 app=$work/Preview.app; mkdir "$app"
 bash "$here/build/python.sh" "$src" "$work/py" iphonesimulator && cp -R "$work/py/app/." "$app/" || exit 1
 sed -e 's/iPhoneOS/iPhoneSimulator/' -e 's/>DefJam</>Preview</' "$src/ios/Info.plist" > "$app/Info.plist"
+[ -z "${REPORT_URL:-}" ] || plutil -replace DJReportURL -string "$REPORT_URL" "$app/Info.plist"
 cp "$src"/ios/bundle/* "$app/"
 cp -R "$here/langpack/pack" "$app/thai-defjam"
 python3 "$here/tests/make_iso.py" "$work/game.iso" XBEH-test 118
@@ -57,6 +58,7 @@ start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
 start support; shot support 6
 start report -AppleLanguages '(th)'; shot report 4
+if [ -n "${REPORT_URL:-}" ]; then start report send -AppleLanguages '(th)'; shot report-sent 12; fi
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
 start arrange -AppleLanguages '(th)'; shot pad-arrange 5
 [ "$(cat "$docs/arrange.txt")" = ok ] || { echo "moving a button:"; cat "$docs/arrange.txt"; failed=1; }

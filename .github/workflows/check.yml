@@ -32,7 +32,13 @@ jobs:
           clang -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -Isrc tests/ios/test_ios.c src/ios/touch_layout.c src/ios/xiso.c src/ios/pack_zip.c -lz -o "$RUNNER_TEMP/c/t"
           "$RUNNER_TEMP/c/t" "$RUNNER_TEMP/c"
       - name: Simulator
-        run: bash tests/simulator.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/shots"
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          # With the server's address the launcher's bug report is sent for real, as build "1" from a simulator.
+          REPORT_URL=$(gh api -H 'Accept: application/vnd.github.raw' "repos/jamesmith97/defjam-build/contents/disc/report-url.txt?ref=disc" 2> /dev/null | tr -d '[:space:]') || true
+          if [[ $REPORT_URL =~ ^https://[a-z0-9./-]+$ ]]; then echo "::add-mask::$REPORT_URL"; export REPORT_URL; else unset REPORT_URL; fi
+          bash tests/simulator.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/shots"
       - name: Keep the pictures
         if: always()
         run: |

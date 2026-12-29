@@ -101,8 +101,13 @@ void ios_bridge_pad(const TouchReport *r)
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"report"]) {
         self.window = [[UIWindow alloc] initWithWindowScene:scene];
-        self.window.rootViewController = [[DJReport alloc] initWithLogs:@[] crashed:NO];
+        NSString *log = [NSTemporaryDirectory() stringByAppendingPathComponent:@"DefJam-log-1-latest.txt"];
+        [@"a log from the simulator test" writeToFile:log atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        DJReport *report = [[DJReport alloc] initWithLogs:@[ [NSURL fileURLWithPath:log] ] crashed:NO];
+        self.window.rootViewController = report;
         [self.window makeKeyAndVisible];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"send"])
+            [report performSelector:NSSelectorFromString(@"send") withObject:nil afterDelay:2];
         return;
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"support"]) {
