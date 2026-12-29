@@ -9,10 +9,11 @@ on:
       mac:
         description: Kind of Mac to build on; another one helps when none is free
         type: choice
-        options: [macos-15, macos-15-intel, macos-26]
+        options: [macos-15, macos-15-intel, macos-26, none (only the Thai pack changed)]
         default: macos-15
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: build
 env:
@@ -29,8 +30,44 @@ jobs:
           gh release view game-files --repo "$RELEASE_REPO" --json assets --jq '.assets[].name' | grep -qxE 'default.xbe|defjam-files.zip' \
             || gh api "repos/$RELEASE_REPO/contents/disc?ref=disc" --jq '.[].name' | grep -qx default.xbe \
             || { echo "::error::The release game-files has no default.xbe or defjam-files.zip, or the token cannot read it"; exit 1; }
+  # The newest app with the Thai pack replaced: needs no Mac. Refused when anything else in the app changed since.
+  pack:
+    needs: inputs
+    if: startsWith(inputs.mac, 'none')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Put the pack in the newest app
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RUNS_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$RELEASE_REPO/releases?per_page=100" --jq '[.[] | select(any(.assets[]; .name | endswith(".ipa"))) | .tag_name | select(startswith("build-")) | ltrimstr("build-") | tonumber] | max')
+          commit=$(GH_TOKEN=$RUNS_TOKEN gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?per_page=100" --jq ".workflow_runs[] | select(.run_number == $last) | .head_sha")
+          git diff --quiet "$commit" HEAD -- overlay patches build || { echo "::error::More than the Thai pack changed since build $last; build on a Mac"; exit 1; }
+          cd "$RUNNER_TEMP"
+          gh release download "build-$last" --repo "$RELEASE_REPO" --pattern '*.ipa' --output old.ipa
+          mkdir app; unzip -q old.ipa -d app
+          rm -r app/Payload/DefJam.app/thai-defjam
+          cp -R "$GITHUB_WORKSPACE/langpack/pack" app/Payload/DefJam.app/thai-defjam
+          python3 - app/Payload/DefJam.app/Info.plist <<'EOF'
+          import os, plistlib, sys
+          with open(sys.argv[1], 'rb') as f:
+              info = plistlib.load(f)
+          info['CFBundleVersion'] = os.environ['GITHUB_RUN_NUMBER']
+          with open(sys.argv[1], 'wb') as f:
+              plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+          EOF
+          ipa=DefJam-build-$GITHUB_RUN_NUMBER.ipa
+          (cd app && zip -qry -9 "../$ipa" Payload)
+          gh release create "build-$GITHUB_RUN_NUMBER" "$ipa" --repo "$RELEASE_REPO" --prerelease \
+            --title "Def Jam iOS build $GITHUB_RUN_NUMBER" --notes "Build $last with a new Thai pack. Unsigned app for the owner's own use; not for sharing."
   build:
     needs: inputs
+    if: ${{ !startsWith(inputs.mac, 'none') }}
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 180
     steps:
