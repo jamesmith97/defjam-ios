@@ -268,7 +268,7 @@ index a7e4231..8ff683f 100644
  
  /* Hand the overlay to the toolkit's Vulkan present step (d3d8_vk_set_overlay). */
 diff --git a/src/host_posix.c b/src/host_posix.c
-index 5825d60..4f50b4a 100644
+index 5825d60..c8cd6ec 100644
 --- a/src/host_posix.c
 +++ b/src/host_posix.c
 @@ -25,6 +25,12 @@
@@ -327,18 +327,19 @@ index 5825d60..4f50b4a 100644
                                  | SDL_WINDOW_HIGH_PIXEL_DENSITY);
      if (!s_window) {
          fprintf(stderr, "[HOST] no window: %s\n", SDL_GetError());
-@@ -191,6 +208,10 @@ static void make_window_main(void *arg)
-     }
-     if (pc_startup_progress_had_focus())
-         SDL_RaiseWindow(s_window);
+@@ -203,6 +220,11 @@ static void make_surface_main(void *arg)
+                                      (VkSurfaceKHR *)r->surface);
+     if (!r->ok)
+         fprintf(stderr, "[HOST] no Vulkan surface: %s\n", SDL_GetError());
 +#ifdef HOST_IOS
++    /* Only now: the surface comes with a view of its own, which replaces the window's first one. */
 +    ios_touch_attach(SDL_GetPointerProperty(SDL_GetWindowProperties(s_window),
 +                                            SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL));
 +#endif
      refresh_drawable();
  }
  
-@@ -306,6 +327,14 @@ static void overlay_changed_main(int open)
+@@ -306,6 +328,14 @@ static void overlay_changed_main(int open)
  {
      if (!s_window)
          return;
@@ -353,7 +354,7 @@ index 5825d60..4f50b4a 100644
      if (open) {
          SDL_ShowCursor();
          SDL_StartTextInput(s_window);
-@@ -387,6 +416,117 @@ static void key_to_input(SDL_Scancode sc, int down)
+@@ -387,6 +417,117 @@ static void key_to_input(SDL_Scancode sc, int down)
          pc_input_host_key(vk, down);
  }
  
@@ -471,7 +472,7 @@ index 5825d60..4f50b4a 100644
  static void handle_event(const SDL_Event *ev)
  {
      if (ev->type == s_call_event) {
-@@ -414,6 +554,13 @@ static void handle_event(const SDL_Event *ev)
+@@ -414,6 +555,13 @@ static void handle_event(const SDL_Event *ev)
          s_startup_event(ev, s_startup_event_arg);
          return;
      }
@@ -485,7 +486,7 @@ index 5825d60..4f50b4a 100644
      /* The overlay's own key, a key being learned for a binding, and (while it is up) the
       * pointer and typing. The window's events are in points; the overlay says what it needs. */
      switch (ev->type) {
-@@ -611,6 +758,13 @@ int host_posix_run(int (*game_main)(void))
+@@ -611,6 +759,13 @@ int host_posix_run(int (*game_main)(void))
       * loader resolves for this executable's architecture. */
      if (!getenv("SDL_VULKAN_LIBRARY"))
          SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, DEFJAM_VULKAN_LIBRARY);
@@ -499,7 +500,7 @@ index 5825d60..4f50b4a 100644
  #endif
      if (getenv("RECOMP_HEADLESS") || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
          if (!getenv("RECOMP_HEADLESS"))
-@@ -641,6 +795,9 @@ int host_posix_run(int (*game_main)(void))
+@@ -641,6 +796,9 @@ int host_posix_run(int (*game_main)(void))
          if (SDL_WaitEventTimeout(&ev, s_script_n ? 10 : 100))
              handle_event(&ev);
          script_step();

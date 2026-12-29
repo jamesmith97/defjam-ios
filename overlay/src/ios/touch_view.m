@@ -195,8 +195,11 @@ void ios_touch_attach(void *ui_window)
 
     if (!root)
         return;
+    BOOL open = s_view.overlayOpen;
     [s_view removeFromSuperview];
     s_view = [[DJTouchView alloc] initWithFrame:root.bounds];
+    s_view.overlayOpen = open;
+    [s_view refresh];
     [root addSubview:s_view];
     ios_setup_dismiss();
     [s_view checkPads];
