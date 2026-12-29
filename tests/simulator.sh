@@ -57,6 +57,9 @@ start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
 start support; shot support 6
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
+start arrange -AppleLanguages '(th)'; shot pad-arrange 5
+[ "$(cat "$docs/arrange.txt")" = ok ] || { echo "moving a button:"; cat "$docs/arrange.txt"; failed=1; }
+start pad; shot pad-moved 4                 # as the game shows it afterwards
 start mods -AppleLanguages '(th)'; shot mods 4
 # A texture pack from a file is unpacked and switched on; the store's own file beside it is left out.
 mkdir -p "$work/zip/test-pack/hd"; echo x > "$work/zip/icon.png"; echo '[pack]' > "$work/zip/test-pack/manifest.ini"

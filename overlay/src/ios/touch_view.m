@@ -10,6 +10,7 @@
 #import "touch_view.h"
 
 NSString *const kTouchSize = @"touch.size", *const kTouchOpacity = @"touch.opacity";
+NSString *const kTouchPlaces = @"touch.places";
 
 static int s_settings_tap;
 static DJTouchView *s_view;
@@ -18,6 +19,9 @@ static DJTouchView *s_view;
     TouchPad _pad;
     UIView *_control[TOUCH_COUNT];
     UIView *_knob[TOUCH_COUNT];
+    NSMutableDictionary<NSString *, NSArray *> *_places;
+    __weak UITouch *_dragging;
+    CGPoint _hold;              /* from the finger to the centre of the control it moves */
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -27,6 +31,8 @@ static DJTouchView *s_view;
 
     if (!(self = [super initWithFrame:frame]))
         return nil;
+    _selected = -1;
+    _places = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kTouchPlaces] mutableCopy] ?: [NSMutableDictionary dictionary];
     self.multipleTouchEnabled = YES;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.accessibilityIdentifier = @"touch-pad";
@@ -83,6 +89,9 @@ static DJTouchView *s_view;
     self.alpha = opacity > 0 ? opacity : 1;
     touch_layout(&_pad, s.width, s.height, in.left, in.right, in.bottom, size > 0 ? size : 1);
     for (int i = 0; i < TOUCH_COUNT; i++) {
+        NSArray *at = _places[@(i).stringValue];
+        if ([at isKindOfClass:NSArray.class] && at.count == 3)
+            touch_place(&_pad, i, s.width, s.height, [at[0] doubleValue], [at[1] doubleValue], [at[2] doubleValue]);
         TouchControl c = _pad.control[i];
         UIView *v = _control[i];
         v.frame = CGRectMake(c.x - c.rx, c.y - c.ry, c.rx * 2, c.ry * 2);
@@ -132,6 +141,79 @@ static DJTouchView *s_view;
     }
 }
 
+/* ── Moving the controls ── */
+
+- (void)select:(int)id_
+{
+    if (_selected >= 0) {
+        _control[_selected].layer.borderWidth = 1.5;
+        _control[_selected].layer.shadowOpacity = 0;
+    }
+    _selected = id_;
+    if (id_ >= 0) {
+        CALayer *l = _control[id_].layer;
+        l.borderWidth = 4;
+        l.shadowColor = UIColor.whiteColor.CGColor;
+        l.shadowOpacity = .9;
+        l.shadowRadius = 6;
+        l.shadowOffset = CGSizeZero;
+    }
+    if (self.onSelect)
+        self.onSelect();
+}
+
+- (void)put:(int)id_ at:(CGPoint)p scale:(CGFloat)scale
+{
+    CGSize s = self.bounds.size;
+
+    if (id_ < 0 || s.width <= 0 || s.height <= 0)
+        return;
+    _places[@(id_).stringValue] = @[ @(MIN(MAX(p.x / s.width, 0), 1)), @(MIN(MAX(p.y / s.height, 0), 1)), @(scale) ];
+    [self setNeedsLayout];
+}
+
+- (void)save { [NSUserDefaults.standardUserDefaults setObject:_places forKey:kTouchPlaces]; }
+
+- (BOOL)grab:(CGPoint)p
+{
+    int id_ = touch_hit(&_pad, p.x, p.y);
+
+    if (id_ < 0)
+        return NO;
+    _hold = CGPointMake(_pad.control[id_].x - p.x, _pad.control[id_].y - p.y);
+    [self select:id_];
+    return YES;
+}
+
+- (void)drag:(CGPoint)p
+{
+    [self put:_selected at:CGPointMake(p.x + _hold.x, p.y + _hold.y) scale:self.selectedScale];
+}
+
+- (void)drop { [self save]; }
+
+- (CGFloat)selectedScale
+{
+    NSArray *at = _selected >= 0 ? _places[@(_selected).stringValue] : nil;
+    return at.count == 3 ? [at[2] doubleValue] : 1;
+}
+
+- (void)setSelectedScale:(CGFloat)scale
+{
+    if (_selected < 0)
+        return;
+    [self put:_selected at:CGPointMake(_pad.control[_selected].x, _pad.control[_selected].y) scale:scale];
+    [self save];
+}
+
+- (void)resetPlaces
+{
+    [_places removeAllObjects];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kTouchPlaces];
+    [self select:-1];
+    [self setNeedsLayout];
+}
+
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event
 {
     int id_ = touch_hit(&_pad, p.x, p.y);
@@ -142,6 +224,12 @@ static DJTouchView *s_view;
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
+    if (self.arranging) {
+        UITouch *t = touches.anyObject;
+        if (!_dragging && [self grab:[t locationInView:self]])
+            _dragging = t;
+        return;
+    }
     for (UITouch *t in touches) {
         CGPoint p = [t locationInView:self];
         int id_ = touch_hit(&_pad, p.x, p.y);
@@ -155,6 +243,11 @@ static DJTouchView *s_view;
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
+    if (self.arranging) {
+        if (_dragging && [touches containsObject:_dragging])
+            [self drag:[_dragging locationInView:self]];
+        return;
+    }
     for (UITouch *t in touches) {
         CGPoint p = [t locationInView:self];
         touch_move(&_pad, (__bridge const void *)t, p.x, p.y);
@@ -164,6 +257,13 @@ static DJTouchView *s_view;
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
+    if (self.arranging) {
+        if (_dragging && [touches containsObject:_dragging]) {
+            _dragging = nil;
+            [self drop];
+        }
+        return;
+    }
     for (UITouch *t in touches)
         touch_up(&_pad, (__bridge const void *)t);
     [self changed];

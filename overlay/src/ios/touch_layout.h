@@ -40,6 +40,9 @@ typedef struct {
 /* Place the controls for a screen of w x h points with these safe-area insets. size: 1 is the
  * normal size, and it is held to what fits (0.8 to 1.06). */
 void touch_layout(TouchPad *pad, float w, float h, float left, float right, float bottom, float size);
+/* Move one control where the player put it, after touch_layout: its centre as a share of the screen, and
+ * its size, 1 as laid out (0.6 to 1.8). All of it stays on the screen. */
+void touch_place(TouchPad *pad, int control, float w, float h, float fx, float fy, float scale);
 /* The control at a point (its touch area is larger than its picture), or -1. */
 int  touch_hit(const TouchPad *pad, float x, float y);
 /* Returns the control the finger landed on, or -1. */

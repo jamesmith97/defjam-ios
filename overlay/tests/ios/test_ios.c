@@ -88,6 +88,14 @@ static void test_fingers(void)
     touch_move(&p, &f1, c->x + 30, c->y + 3);
     touch_report(&p, &r);
     assert(r.buttons == 8);
+    /* Where the player put a control it is pressed, and nothing is left where it was. */
+    touch_clear(&p);
+    float was_x = p.control[TOUCH_L3].x, was_y = p.control[TOUCH_L3].y;
+    touch_place(&p, TOUCH_L3, 852, 393, 0.5f, 0.4f, 1.5f);
+    c = &p.control[TOUCH_L3];
+    assert(c->x == 426 && touch_hit(&p, 426, 0.4f * 393) == TOUCH_L3 && touch_hit(&p, was_x, was_y) != TOUCH_L3);
+    touch_place(&p, TOUCH_L3, 852, 393, 1.0f, 0.0f, 9.0f);  /* held to the screen and the largest size */
+    assert(c->x + c->rx <= 852.01f && c->y - c->ry >= -0.01f && c->rx < 852 / 4);
 }
 
 /* A small image: default.xbe, and SOUND with one file longer than a copy chunk. */

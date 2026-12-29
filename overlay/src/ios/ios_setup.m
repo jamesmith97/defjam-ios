@@ -188,11 +188,14 @@ static NSString *value_name(const RecompSetting *s, int value)
 
 /* ── The size of the touch buttons, tried on the pad itself ────────────── */
 
-@interface DJPadPage : UIViewController
+@interface DJPadPage : UIViewController <UIGestureRecognizerDelegate>
 @end
 
 @implementation DJPadPage {
     DJTouchView *_pad;
+    UIView *_panel;
+    UILabel *_note;
+    UISlider *_size;
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
@@ -222,33 +225,112 @@ static NSString *value_name(const RecompSetting *s, int value)
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.view.backgroundColor = [UIColor colorWithWhite:.12 alpha:1];
     _pad = [[DJTouchView alloc] initWithFrame:self.view.bounds];
+    _pad.arranging = YES;
     [self.view addSubview:_pad];
-    UILabel *title = [UILabel new];
-    title.text = T(@"ปุ่มบนจอ", @"Touch buttons");
-    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
-    UILabel *note = [UILabel new];
-    note.text = T(@"ซ่อนเองเมื่อต่อจอย", @"Hidden while a controller is connected");
-    note.font = [UIFont systemFontOfSize:12];
-    note.textColor = UIColor.secondaryLabelColor;
+    UILabel *title = label(15, UIFontWeightBold, UIColor.whiteColor);
+    title.text = T(@"จัดปุ่มบนจอ", @"Arrange the buttons");
+    _note = label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
+    _note.textAlignment = NSTextAlignmentCenter;
+    _size = [UISlider new];
+    _size.minimumValue = .6;
+    _size.maximumValue = 1.8;
+    _size.minimumTrackTintColor = gold();
+    _size.minimumValueImage = symbol(@"minus", 12, UIColor.secondaryLabelColor);
+    _size.maximumValueImage = symbol(@"plus", 12, UIColor.secondaryLabelColor);
+    _size.accessibilityLabel = T(@"ขนาดปุ่มที่เลือก", @"Size of the chosen button");
     __weak DJPadPage *page = self;
+    [_size addAction:[UIAction actionWithHandler:^(UIAction *a) {
+        DJPadPage *p = page;
+        if (p) p->_pad.selectedScale = p->_size.value;
+    }] forControlEvents:UIControlEventValueChanged];
+    _pad.onSelect = ^{ [page showSelected]; };
+    [self showSelected];
+    UIButton *reset = [UIButton buttonWithConfiguration:glass_button() primaryAction:
+        [UIAction actionWithTitle:T(@"คืนค่าเดิม", @"Reset") image:nil identifier:nil handler:^(UIAction *a) { [page askReset]; }]];
     UIButton *done = [UIButton buttonWithConfiguration:glass_button() primaryAction:
         [UIAction actionWithTitle:T(@"เสร็จ", @"Done") image:nil identifier:nil
                           handler:^(UIAction *a) { [page dismissViewControllerAnimated:YES completion:nil]; }]];
     done.accessibilityIdentifier = @"done";
+    UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ reset, done ]];
+    buttons.spacing = 10;
+    buttons.distribution = UIStackViewDistributionFillEqually;
     UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[
-        title, note,
+        title, _note, _size,
         [self choices:@[ T(@"เล็ก", @"Small"), T(@"ปกติ", @"Normal"), T(@"ใหญ่", @"Large") ] values:@[ @.82, @1, @1.06 ] key:kTouchSize],
         [self choices:@[ T(@"จาง", @"Faint"), T(@"กลาง", @"Medium"), T(@"ชัด", @"Clear") ] values:@[ @.4, @.7, @1 ] key:kTouchOpacity],
-        done ]];
+        buttons ]];
+    title.textAlignment = NSTextAlignmentCenter;
     all.axis = UILayoutConstraintAxisVertical;
-    all.alignment = UIStackViewAlignmentCenter;
-    all.spacing = 10;
+    all.spacing = 9;
     all.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:all];
+    /* Over the pad, and moved by its own background, so that a button can go where it was. */
+    _panel = [UIView new];
+    _panel.backgroundColor = [UIColor colorWithWhite:.05 alpha:.88];
+    _panel.layer.cornerRadius = 18;
+    _panel.layer.borderWidth = 1;
+    _panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:.14].CGColor;
+    _panel.translatesAutoresizingMaskIntoConstraints = NO;
+    UIPanGestureRecognizer *move = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(movePanel:)];
+    move.delegate = self;
+    [_panel addGestureRecognizer:move];
+    [_panel addSubview:all];
+    [self.view addSubview:_panel];
     [NSLayoutConstraint activateConstraints:@[
-        [all.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [all.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-6],
+        [_panel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_panel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-6],
+        [_panel.widthAnchor constraintEqualToConstant:252],
+        [all.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:14],
+        [all.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-14],
+        [all.topAnchor constraintEqualToAnchor:_panel.topAnchor constant:12],
+        [all.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor constant:-12],
     ]];
+}
+
+- (void)showSelected
+{
+    NSArray<NSString *> *names = @[ T(@"จอยซ้าย", @"Left stick"), T(@"จอยขวา", @"Right stick"), T(@"ปุ่มทิศทาง", @"D-pad"),
+        @"A", @"B", @"X", @"Y", T(@"ปุ่มดำ", @"Black"), T(@"ปุ่มขาว", @"White"), @"LT", @"RT", @"START", @"BACK", @"L3", @"R3",
+        T(@"ปุ่มตั้งค่า", @"Settings") ];
+    int id_ = _pad.selected;
+
+    _size.enabled = id_ >= 0;
+    _size.value = _pad.selectedScale;
+    _note.text = id_ < 0 ? T(@"ลากปุ่มไปวางตรงไหนก็ได้", @"Drag any button to where you want it")
+        : [NSString stringWithFormat:T(@"%@ · เลื่อนเพื่อปรับขนาด", @"%@ · slide to size it"), names[id_]];
+}
+
+- (void)askReset
+{
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"คืนปุ่มทั้งหมดไปที่เดิม?", @"Put every button back?")
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    __weak DJPadPage *page = self;
+    [a addAction:[UIAlertAction actionWithTitle:T(@"ยกเลิก", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:T(@"คืนค่าเดิม", @"Reset") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        DJPadPage *p = page;
+        if (p) [p->_pad resetPlaces];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t
+{
+    for (UIView *v = t.view; v && v != _panel; v = v.superview)
+        if ([v isKindOfClass:UIControl.class])
+            return NO;
+    return YES;
+}
+
+- (void)movePanel:(UIPanGestureRecognizer *)g
+{
+    CGPoint by = [g translationInView:self.view], c = _panel.center;
+    CGAffineTransform t = _panel.transform;
+    CGSize s = self.view.bounds.size;
+
+    /* Its middle stays on the screen. */
+    t.tx = MIN(MAX(t.tx + by.x, -c.x), s.width - c.x);
+    t.ty = MIN(MAX(t.ty + by.y, -c.y), s.height - c.y);
+    _panel.transform = t;
+    [g setTranslation:CGPointZero inView:self.view];
 }
 
 @end

@@ -6,10 +6,21 @@
 
 /* User defaults, both numbers around 1; 0 or absent is the normal pad. Read when it is laid out. */
 extern NSString *const kTouchSize, *const kTouchOpacity;
+/* What the player moved: { control number: [ x, y, size ] }, as touch_place takes them. */
+extern NSString *const kTouchPlaces;
 
 @interface DJTouchView : UIView
 @property (nonatomic) BOOL overlayOpen;
 @property (nonatomic) BOOL padConnected;
+/* For the launcher's page: a finger moves the controls instead of pressing them. */
+@property (nonatomic) BOOL arranging;
+@property (nonatomic, readonly) int selected;           /* the control moved last, or -1 */
+@property (nonatomic) CGFloat selectedScale;
+@property (nonatomic, copy) void (^onSelect)(void);
+- (BOOL)grab:(CGPoint)p;
+- (void)drag:(CGPoint)p;
+- (void)drop;
+- (void)resetPlaces;
 @end
 
 #endif

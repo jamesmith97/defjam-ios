@@ -9,6 +9,8 @@
 #include "recomp_settings.h"
 #import "ios/mods_page.h"
 #import "ios/support_sheet.h"
+#include "ios/touch_layout.h"
+#import "ios/touch_view.h"
 
 /* The settings the launcher offers, as src/hooks/pc_settings_catalog.c lists them. */
 static const char *const k_aspect[] = { "4:3", "stretch", "widescreen (auto)", "16:9", NULL };
@@ -67,6 +69,33 @@ void ios_bridge_pad(const TouchReport *r)
         self.window.rootViewController = root;
         [self.window makeKeyAndVisible];
         ios_touch_attach((__bridge void *)self.window);
+        return;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"arrange"]) {
+        self.window = [[UIWindow alloc] initWithWindowScene:scene];
+        self.window.rootViewController = [NSClassFromString(@"DJPadPage") new];
+        [self.window makeKeyAndVisible];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            /* A finger takes A to the upper left of the middle; then it is made larger. */
+            for (DJTouchView *v in self.window.rootViewController.view.subviews)
+                if ([v isKindOfClass:DJTouchView.class]) {
+                    CGSize s = v.bounds.size;
+                    UIView *a = v.subviews[TOUCH_A];
+                    CGPoint from = a.center;
+                    BOOL got = [v grab:CGPointMake(from.x + 5, from.y)];
+                    [v drag:CGPointMake(s.width * .3 + 5, s.height * .25)];
+                    [v drop];
+                    [v layoutIfNeeded];
+                    v.selectedScale = 1.6;
+                    [v layoutIfNeeded];
+                    NSArray *kept = [NSUserDefaults.standardUserDefaults dictionaryForKey:kTouchPlaces][@(TOUCH_A).stringValue];
+                    BOOL ok = got && v.selected == TOUCH_A && fabs(a.center.x - s.width * .3) < 1 && fabs(a.center.y - s.height * .25) < 1
+                        && kept.count == 3 && fabs([kept[2] doubleValue] - 1.6) < .01;
+                    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+                    [(ok ? @"ok" : [NSString stringWithFormat:@"A is at %@, kept %@", NSStringFromCGPoint(a.center), kept])
+                        writeToFile:[docs stringByAppendingPathComponent:@"arrange.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                }
+        });
         return;
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"support"]) {

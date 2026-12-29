@@ -47,6 +47,19 @@ void touch_layout(TouchPad *p, float w, float h, float left, float right, float 
     place(p, TOUCH_SETTINGS, w * 0.5f, 22 * u, 17 * u, 17 * u);
 }
 
+static float hold(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
+
+void touch_place(TouchPad *p, int id, float w, float h, float fx, float fy, float scale)
+{
+    TouchControl *c = &p->control[id];
+
+    scale = hold(scale, 0.6f, 1.8f);
+    c->rx *= scale;
+    c->ry *= scale;
+    c->x = hold(fx * w, c->rx, w - c->rx);
+    c->y = hold(fy * h, c->ry, h - c->ry);
+}
+
 int touch_hit(const TouchPad *p, float x, float y)
 {
     /* The nearest control whose area, grown by a margin, holds the point. */
