@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 
 #include "ios_bridge.h"
+#import "settings_sheet.h"
 #import "touch_view.h"
 
 NSString *const kTouchSize = @"touch.size", *const kTouchOpacity = @"touch.opacity";
@@ -14,6 +15,7 @@ NSString *const kTouchPlaces = @"touch.places";
 
 static int s_settings_tap;
 static DJTouchView *s_view;
+static __weak UIView *s_panel;
 
 @implementation DJTouchView {
     TouchPad _pad;
@@ -214,6 +216,12 @@ static DJTouchView *s_view;
     [self setNeedsLayout];
 }
 
+- (void)reloadPlaces
+{
+    _places = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kTouchPlaces] mutableCopy] ?: [NSMutableDictionary dictionary];
+    [self setNeedsLayout];
+}
+
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event
 {
     int id_ = touch_hit(&_pad, p.x, p.y);
@@ -234,7 +242,7 @@ static DJTouchView *s_view;
         CGPoint p = [t locationInView:self];
         int id_ = touch_hit(&_pad, p.x, p.y);
         if (id_ == TOUCH_SETTINGS)
-            s_settings_tap = 1;
+            ios_settings_open();
         else if (![self padHidden])
             touch_down(&_pad, (__bridge const void *)t, p.x, p.y);
     }
@@ -303,6 +311,8 @@ void ios_touch_attach(void *ui_window)
     s_view.overlayOpen = open;
     [s_view refresh];
     [root addSubview:s_view];
+    if (s_panel)
+        [root bringSubviewToFront:s_panel];
     ios_setup_dismiss();
     [s_view checkPads];
     static dispatch_once_t once;
@@ -317,6 +327,44 @@ void ios_touch_overlay_open(int open)
 {
     s_view.overlayOpen = open != 0;
     [s_view refresh];
+}
+
+/* The gear: this app's own few settings, or, while the game's full screen of them is up, away with that. */
+void ios_settings_open(void)
+{
+    UIView *root = s_view.superview;
+
+    if (!root || s_panel)
+        return;
+    if (s_view.overlayOpen) {
+        s_settings_tap = 1;
+        return;
+    }
+    ios_touch_overlay_open(1);
+    s_panel = settings_panel(root, ^{ ios_touch_overlay_open(0); }, ^{
+        DJPadPage *p = [DJPadPage new];
+        p.modalPresentationStyle = UIModalPresentationOverFullScreen;       /* the game's view stays */
+        p.onDone = ^{ [s_view reloadPlaces]; };
+        [root.window.rootViewController presentViewController:p animated:YES completion:nil];
+    }, ^{ s_settings_tap = 1; });
+}
+
+/* The part of the screen the picture may take, in points: all of it, or between the notch and as much on the
+ * other side. */
+void ios_picture_size(int *w, int *h)
+{
+    CGSize s = UIScreen.mainScreen.bounds.size;
+    CGFloat inset = 0;
+
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+        if ([scene isKindOfClass:UIWindowScene.class])
+            for (UIWindow *o in ((UIWindowScene *)scene).windows) {
+                UIEdgeInsets in = o.safeAreaInsets;
+                BOOL upright = o.bounds.size.width < o.bounds.size.height;
+                inset = MAX(inset, upright ? in.top : MAX(in.left, in.right));
+            }
+    *w = (int)(MAX(s.width, s.height) - (settings_picture_fits() ? inset * 2 : 0));
+    *h = (int)MIN(s.width, s.height);
 }
 
 int ios_touch_take_settings_tap(void)

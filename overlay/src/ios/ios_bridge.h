@@ -21,7 +21,9 @@ void ios_setup_dismiss(void);
 void ios_game_ended(void);                      /* by itself, not by a crash (report_sheet.m) */
 void ios_touch_attach(void *ui_window);         /* the UIWindow the game is drawn in */
 void ios_touch_overlay_open(int open);          /* the settings screen is up: hide the pad */
-int  ios_touch_take_settings_tap(void);         /* 1 once per tap on the settings button */
+int  ios_touch_take_settings_tap(void);         /* 1 once each time the game's own settings screen is asked for */
+void ios_settings_open(void);                   /* what the gear does */
+void ios_picture_size(int *w, int *h);          /* the shape of the picture the player chose */
 
 /* ios_bridge.c: what the fingers press, to the input layer. */
 void ios_bridge_pad(const TouchReport *report);

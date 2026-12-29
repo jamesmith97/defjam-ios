@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c0c1bec..8cf5d46 100644
+index c0c1bec..17b2204 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -93,7 +93,7 @@ endif()
@@ -20,7 +20,7 @@ index c0c1bec..8cf5d46 100644
 +            # The setup screen and the touch pad (src/ios), and the files of the app bundle.
 +            enable_language(OBJC)
 +            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m src/ios/support_sheet.m
-+                src/ios/mods_page.m src/ios/report_sheet.m)
++                src/ios/mods_page.m src/ios/report_sheet.m src/ios/settings_sheet.m)
 +            set_source_files_properties(${IOS_UIKIT_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 +            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png" "ios/bundle/*.jpg")
 +            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -65,6 +65,21 @@ index c0c1bec..8cf5d46 100644
          DEFJAM_VERSION=\"${PROJECT_VERSION}\")
      # Report provenance belongs to the sampler. Avoid changing every lifted
      # file's compile command when only the source revision changes.
+diff --git a/setup/mods.py b/setup/mods.py
+index 9632a9e..9c34bcf 100644
+--- a/setup/mods.py
++++ b/setup/mods.py
+@@ -284,7 +284,9 @@ def language_manifest(folder):
+     targets = set()
+     for target, delta in parser['files'].items():
+         parts = [part.strip() for part in target.split('|')]
+-        check(all(LANGUAGE_TARGET.fullmatch(part) and '..' not in part.split('/') for part in parts),
++        # An archive entry may have spaces ("Ferro Outline.ttf"), as pc_language.c allows.
++        plain = parts[:1] + [part.replace(' ', '_') for part in parts[1:]]
++        check(all(LANGUAGE_TARGET.fullmatch(part) and '..' not in part.split('/') for part in plain),
+               'Invalid language target')
+         check('|'.join(parts).casefold() not in targets, 'Language target listed twice')
+         targets.add('|'.join(parts).casefold())
 diff --git a/src/hooks/pc_input.c b/src/hooks/pc_input.c
 index fd81962..e3ff88a 100644
 --- a/src/hooks/pc_input.c
@@ -177,7 +192,7 @@ index 7f2177a..af599fe 100644
      int code = 0; pid_t result = waitpid(process,&code,WNOHANG);
      if (result == process || (result < 0 && errno != EINTR)) { complete = true; ok = result == process && WIFEXITED(code) && WEXITSTATUS(code) == 0; process = -1; }
 diff --git a/src/hooks/pc_settings.c b/src/hooks/pc_settings.c
-index 26a7e5f..922c373 100644
+index 26a7e5f..fd78017 100644
 --- a/src/hooks/pc_settings.c
 +++ b/src/hooks/pc_settings.c
 @@ -157,6 +157,7 @@ static int program_dir(char *out, size_t size)
@@ -188,7 +203,25 @@ index 26a7e5f..922c373 100644
  #endif
  
  static int file_exists(const char *path)
-@@ -406,6 +407,12 @@ static void run_launcher_if_wanted(void)
+@@ -248,8 +249,15 @@ static void open_log_if_needed(void)
+     if (fstat(STDERR_FILENO, &st) == 0
+             && !(S_ISCHR(st.st_mode) && !isatty(STDERR_FILENO)))
+         return;
+-    mkdir("logs", 0755);
+-    strftime(name, sizeof(name), "logs/run-%Y%m%d-%H%M%S.log", t);
++    {
++        const char *folder = getenv("DEFJAM_RUN_LOGS");     /* the iOS app keeps them out of the player's folder */
++        char stamp[32];
++        if (!folder || !*folder)
++            folder = "logs";
++        mkdir(folder, 0755);
++        strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", t);
++        snprintf(name, sizeof name - 4, "%s/run-%s.log", folder, stamp);
++    }
+     freopen(name, "w", stdout);
+     strcat(name, ".err");
+     freopen(name, "w", stderr);
+@@ -406,6 +414,12 @@ static void run_launcher_if_wanted(void)
      int force = has_arg("--launcher");
      int no = has_arg("--no-launcher");
  
@@ -268,7 +301,7 @@ index a7e4231..8ff683f 100644
  
  /* Hand the overlay to the toolkit's Vulkan present step (d3d8_vk_set_overlay). */
 diff --git a/src/host_posix.c b/src/host_posix.c
-index 5825d60..c8cd6ec 100644
+index 5825d60..b947b47 100644
 --- a/src/host_posix.c
 +++ b/src/host_posix.c
 @@ -25,6 +25,12 @@
@@ -284,7 +317,7 @@ index 5825d60..c8cd6ec 100644
  #include <ApplicationServices/ApplicationServices.h>
  #endif
  
-@@ -119,7 +125,7 @@ typedef struct { int w, h; } DisplaySize;
+@@ -119,13 +125,17 @@ typedef struct { int w, h; } DisplaySize;
  static void display_size_main(void *arg)
  {
      DisplaySize *d = arg;
@@ -293,22 +326,17 @@ index 5825d60..c8cd6ec 100644
      /* Fullscreen Cocoa content excludes the camera/menu strip on notched
       * screens. Use that screen shape in windowed mode too: the canvas is fixed
       * for the run, so entering fullscreen later must keep the same framing. */
-@@ -132,6 +138,14 @@ static void display_size_main(void *arg)
-         d->w = m->w;
-         d->h = m->h;
-     }
-+#ifdef HOST_IOS
-+    /* The app is landscape only; the mode may still describe the device held upright. */
-+    if (d->w < d->h) {
-+        int t = d->w;
-+        d->w = d->h;
-+        d->h = t;
-+    }
+     extern int host_macos_display_size(int *w, int *h);
+     if (host_macos_display_size(&d->w, &d->h))
+         return;
 +#endif
- }
- int host_posix_display_size(int *w, int *h)
- {
-@@ -150,7 +164,7 @@ int host_posix_display_size(int *w, int *h)
++#ifdef HOST_IOS
++    ios_picture_size(&d->w, &d->h);
++    return;
+ #endif
+     const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+     if (m) {
+@@ -150,7 +160,7 @@ int host_posix_display_size(int *w, int *h)
   * it is held at start-up. */
  int host_posix_shift_held(void)
  {
@@ -317,7 +345,7 @@ index 5825d60..c8cd6ec 100644
      return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskShift) != 0;
  #else
      return s_have_video && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
-@@ -167,6 +181,9 @@ static void make_window_main(void *arg)
+@@ -167,6 +177,9 @@ static void make_window_main(void *arg)
  
      s_window = SDL_CreateWindow(r->title, r->w, r->h,
                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
@@ -327,7 +355,7 @@ index 5825d60..c8cd6ec 100644
                                  | SDL_WINDOW_HIGH_PIXEL_DENSITY);
      if (!s_window) {
          fprintf(stderr, "[HOST] no window: %s\n", SDL_GetError());
-@@ -203,6 +220,11 @@ static void make_surface_main(void *arg)
+@@ -203,6 +216,11 @@ static void make_surface_main(void *arg)
                                       (VkSurfaceKHR *)r->surface);
      if (!r->ok)
          fprintf(stderr, "[HOST] no Vulkan surface: %s\n", SDL_GetError());
@@ -339,7 +367,7 @@ index 5825d60..c8cd6ec 100644
      refresh_drawable();
  }
  
-@@ -306,6 +328,14 @@ static void overlay_changed_main(int open)
+@@ -306,6 +324,14 @@ static void overlay_changed_main(int open)
  {
      if (!s_window)
          return;
@@ -354,7 +382,7 @@ index 5825d60..c8cd6ec 100644
      if (open) {
          SDL_ShowCursor();
          SDL_StartTextInput(s_window);
-@@ -387,6 +417,117 @@ static void key_to_input(SDL_Scancode sc, int down)
+@@ -387,6 +413,117 @@ static void key_to_input(SDL_Scancode sc, int down)
          pc_input_host_key(vk, down);
  }
  
@@ -472,7 +500,7 @@ index 5825d60..c8cd6ec 100644
  static void handle_event(const SDL_Event *ev)
  {
      if (ev->type == s_call_event) {
-@@ -414,6 +555,13 @@ static void handle_event(const SDL_Event *ev)
+@@ -414,6 +551,13 @@ static void handle_event(const SDL_Event *ev)
          s_startup_event(ev, s_startup_event_arg);
          return;
      }
@@ -486,7 +514,7 @@ index 5825d60..c8cd6ec 100644
      /* The overlay's own key, a key being learned for a binding, and (while it is up) the
       * pointer and typing. The window's events are in points; the overlay says what it needs. */
      switch (ev->type) {
-@@ -611,6 +759,13 @@ int host_posix_run(int (*game_main)(void))
+@@ -611,6 +755,13 @@ int host_posix_run(int (*game_main)(void))
       * loader resolves for this executable's architecture. */
      if (!getenv("SDL_VULKAN_LIBRARY"))
          SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, DEFJAM_VULKAN_LIBRARY);
@@ -500,7 +528,7 @@ index 5825d60..c8cd6ec 100644
  #endif
      if (getenv("RECOMP_HEADLESS") || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
          if (!getenv("RECOMP_HEADLESS"))
-@@ -641,6 +796,9 @@ int host_posix_run(int (*game_main)(void))
+@@ -641,6 +792,9 @@ int host_posix_run(int (*game_main)(void))
          if (SDL_WaitEventTimeout(&ev, s_script_n ? 10 : 100))
              handle_event(&ev);
          script_step();
@@ -549,3 +577,44 @@ index 7f2176c..86add9c 100644
      {
          /* The window, if there is one, needs this thread; see host_posix.c. */
          int host_posix_run(int (*game_main)(void));
+diff --git a/src/patches/widescreen.c b/src/patches/widescreen.c
+index 1e09445..8fca5c7 100644
+--- a/src/patches/widescreen.c
++++ b/src/patches/widescreen.c
+@@ -12,6 +12,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++
+ #include "host.h"
+ #include "recomp/gen/recomp_types.h"
+ #include "recomp_settings.h"
+@@ -58,6 +62,17 @@ float ws_init(int window_w, int window_h, int fullscreen)
+ 
+     if (exp && atof(exp) > 0.0) {
+         a = (float)atof(exp);
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    } else {
++        /* The iOS app has two pictures, the whole screen or the part beside the notch, and draws each in its own
++         * shape; the host gives the size of the one chosen (ios_picture_size). */
++        extern int host_posix_display_size(int *w, int *h);
++        int w = 0, h = 0;
++        (void)window_w; (void)window_h; (void)fullscreen; (void)choice; (void)snap_auto; (void)k_choice_aspect;
++        if (host_posix_display_size(&w, &h))
++            a = (float)w / (float)h;
++    }
++#else
+     } else if (choice > 0 && choice < (int)(sizeof k_choice_aspect / sizeof k_choice_aspect[0])) {
+         a = k_choice_aspect[choice];
+         if (a < 0.0f) {                                /* auto */
+@@ -88,6 +103,7 @@ float ws_init(int window_w, int window_h, int fullscreen)
+             a = (w > 0 && h > 0) ? snap_auto((float)w / (float)h) : 0.0f;
+         }
+     }
++#endif
+     if (a <= WS_DESIGN_ASPECT)
+         a = 0.0f;
+     g_aspect = a;

@@ -44,7 +44,7 @@ xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_set
 xcrun --sdk iphonesimulator clang -target "$target" -c -Wall -DDEFJAM_VERSION='"1.4.0"' -I"$work/py/Python.framework/Headers" -I"$src/src" \
   "$src/src/ios/ios_python.c" -o "$work/python.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,settings_sheet,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
   -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers -framework PhotosUI \
   -F"$work/py" -framework Python -Wl,-rpath,@executable_path/Frameworks \
   -framework QuartzCore -framework CoreGraphics -lz -o "$app/Preview" || exit 1
@@ -56,6 +56,11 @@ start() { xcrun simctl terminate "$dev" $id > /dev/null 2>&1; xcrun simctl launc
 shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null 2>&1; sips -r 270 "$out/$1.png" > /dev/null; }
 start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
+start settings -AppleLanguages '(th)'; shot settings-game 5
+grep -q '^aspect = stretch' "$(xcrun simctl get_app_container "$dev" $id data)/Documents/settings.ini" \
+  || { echo "the full picture was not saved"; failed=1; }
+start settings end -AppleLanguages '(th)'; shot settings-game-end 5
+start launcher-settings -AppleLanguages '(th)'; shot settings-launcher 5
 start support; shot support 6
 start report -AppleLanguages '(th)'; shot report 8
 if [ -n "${REPORT_URL:-}" ]; then start report send -AppleLanguages '(th)'; shot report-sent 12; fi
@@ -107,6 +112,8 @@ for t in 1 2 3; do echo "out $t" > "$docs/logs/run-20270101-00000$t.log"; echo "
 start -AppleLanguages '(th)'; shot launcher-ready 5
 grep -q 'out 3' "$docs/logs/DefJam-log-1-latest.txt" && grep -q 'err 3' "$docs/logs/DefJam-log-1-latest.txt" \
   && grep -q 'err 2' "$docs/logs/DefJam-log-2-previous.txt" || { echo "the two logs are wrong"; ls "$docs/logs"; failed=1; }
+[ "$(ls "$docs/logs" | wc -l | tr -d ' ')" = 2 ] && [ "$(ls "$docs/../Library/run-logs" | wc -l | tr -d ' ')" = 4 ] \
+  || { echo "more than the two logs"; ls "$docs/logs" "$docs/../Library/run-logs"; failed=1; }
 cat "$docs/logs/DefJam-log-1-latest.txt"
 ls "$docs"
 xcrun simctl shutdown "$dev"

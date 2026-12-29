@@ -3,7 +3,7 @@
  * game files.
  *
  * Everything lives in the app's Documents folder, which the Files app shows: game/ (the unpacked
- * disc), save/, settings.ini and logs/. When game/default.xbe is missing, the launcher asks for
+ * disc), save/, settings.ini and logs/ (the last two runs). When game/default.xbe is missing, the launcher asks for
  * the disc image and unpacks it there. The app holds code made from one exact default.xbe, so any
  * other is refused: the data would not match the code.
  */
@@ -23,6 +23,7 @@
 #import "report_sheet.h"
 #include "recomp_settings.h"
 #import "support_sheet.h"
+#import "settings_sheet.h"
 #import "touch_view.h"
 #include "xiso.h"
 
@@ -92,13 +93,20 @@ static NSString *find_iso(void)
     return nil;
 }
 
-/* Each run of the game leaves logs/run-<time>.log and .log.err. The player gets the last two runs as one
- * file each, in logs/ too: 1 is the latest, 2 the one before, still there after the app was opened again. */
+/* Where the runtime writes (open_log_if_needed in src/hooks/pc_settings.c): out of the player's sight. */
+static NSString *run_logs(void)
+{
+    return [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject
+            stringByAppendingPathComponent:@"run-logs"];
+}
+
+/* Each run of the game leaves run-<time>.log and .log.err there. The player gets the last two runs as one
+ * file each, in Documents/logs: 1 is the latest, 2 the one before, still there after the app was opened again. */
 static NSArray<NSURL *> *write_logs(void)
 {
     static NSString *const name[] = { @"DefJam-log-1-latest.txt", @"DefJam-log-2-previous.txt" };
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *dir = [documents() stringByAppendingPathComponent:@"logs"];
+    NSString *dir = run_logs(), *seen = [documents() stringByAppendingPathComponent:@"logs"];
     NSMutableArray<NSString *> *runs = [NSMutableArray array];
     NSMutableArray<NSURL *> *made = [NSMutableArray array];
     struct utsname phone;
@@ -109,7 +117,7 @@ static NSArray<NSURL *> *write_logs(void)
             [runs addObject:n];
     [runs sortUsingSelector:@selector(compare:)];
     for (NSUInteger i = 0; i < 2; i++) {
-        NSString *to = [dir stringByAppendingPathComponent:name[i]];
+        NSString *to = [seen stringByAppendingPathComponent:name[i]];
         if (i >= runs.count) {
             [fm removeItemAtPath:to error:nil];
             continue;
@@ -151,7 +159,7 @@ static void keep_log_written(void)
     dispatch_resume(timer);
     for (NSNotificationName n in @[ UIApplicationWillResignActiveNotification, UIApplicationWillTerminateNotification ])
         [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil
-                                                    usingBlock:^(NSNotification *note) { fflush(stdout); fflush(stderr); }];
+                                                    usingBlock:^(NSNotification *note) { fflush(stdout); fflush(stderr); write_logs(); }];
 }
 
 /* What the panel says about the game and the phone. */
@@ -175,28 +183,9 @@ static BOOL has_saves(void)
     return NO;
 }
 
-/* ── Settings before the game: the same settings.ini its own screen edits ── */
-
-typedef struct { const char *key; const char *thai, *english; } Choice;
-
-static const Choice k_choices[] = {
-    { "aspect", "สัดส่วนภาพ", "Picture shape" },
-    { "render_scale", "ความละเอียด", "Resolution" },
-    { "msaa", "ลบรอยหยัก", "Anti-aliasing" },
-    { "anisotropy", "ความคมพื้นผิว", "Texture detail" },
-    { "filter", "การขยายภาพ", "Scaling" },
-};
-
-static NSString *value_name(const RecompSetting *s, int value)
-{
-    if (s->type == RECOMP_SETTING_INT)          /* render_scale: the game draws 480 lines */
-        return [NSString stringWithFormat:@"%dx (%dp)", value, value * 480];
-    return @(s->choices[value]);
-}
-
 /* ── The size of the touch buttons, tried on the pad itself ────────────── */
 
-@interface DJPadPage : UIViewController <UIGestureRecognizerDelegate>
+@interface DJPadPage () <UIGestureRecognizerDelegate>
 @end
 
 @implementation DJPadPage {
@@ -257,7 +246,11 @@ static NSString *value_name(const RecompSetting *s, int value)
         [UIAction actionWithTitle:T(@"คืนค่าเดิม", @"Reset") image:nil identifier:nil handler:^(UIAction *a) { [page askReset]; }]];
     UIButton *done = [UIButton buttonWithConfiguration:glass_button() primaryAction:
         [UIAction actionWithTitle:T(@"เสร็จ", @"Done") image:nil identifier:nil
-                          handler:^(UIAction *a) { [page dismissViewControllerAnimated:YES completion:nil]; }]];
+                          handler:^(UIAction *a) {
+        DJPadPage *p = page;
+        if (p.onDone) p.onDone();
+        [p dismissViewControllerAnimated:YES completion:nil];
+    }]];
     done.accessibilityIdentifier = @"done";
     UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ reset, done ]];
     buttons.spacing = 10;
@@ -494,8 +487,8 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     _primary.accessibilityIdentifier = @"primary";
     [_primary addTarget:self action:@selector(primaryTapped) forControlEvents:UIControlEventTouchUpInside];
 
-    _settings = [self tool:T(@"ตั้งค่า", @"Settings") symbol:@"slider.horizontal.3" action:nil];
-    _settings.showsMenuAsPrimaryAction = YES;
+    _settings = [self tool:T(@"ตั้งค่า", @"Settings") symbol:@"slider.horizontal.3" action:@selector(openSettings)];
+    _settings.accessibilityIdentifier = @"settings";
     UIButton *files = [self tool:T(@"ไฟล์เกม", @"Files") symbol:@"folder" action:nil];
     files.showsMenuAsPrimaryAction = YES;
     files.menu = [self filesMenu];
@@ -605,12 +598,11 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
         room = n.unsignedLongLongValue;
     _room.text = room ? [NSByteCountFormatter stringFromByteCount:(long long)room countStyle:NSByteCountFormatterCountStyleFile] : @"–";
     _saves.text = has_saves() ? T(@"มีเซฟ", @"Yes") : T(@"ยังไม่มี", @"None yet");
-    _picture.text = scale ? value_name(scale, scale->stored) : @"–";
+    _picture.text = scale ? [NSString stringWithFormat:@"%dp", scale->stored * 480] : @"–";
     BOOL pad = NO;
     for (GCController *c in GCController.controllers)
         pad |= c.extendedGamepad != nil;
     _controller.text = pad ? T(@"เชื่อมต่อแล้ว", @"Connected") : T(@"ไม่ได้เชื่อมต่อ", @"Not connected");
-    _settings.menu = [self settingsMenu];
 }
 
 - (void)show:(DJState)state title:(NSString *)title detail:(NSString *)detail
@@ -679,31 +671,10 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     }
 }
 
-- (UIMenu *)settingsMenu
+- (void)openSettings
 {
-    NSMutableArray<UIMenuElement *> *all = [NSMutableArray array];
     __weak DJLauncher *me = self;
-
-    for (size_t i = 0; i < sizeof k_choices / sizeof *k_choices; i++) {
-        const char *key = k_choices[i].key;
-        const RecompSetting *s = recomp_settings_find("display", key);
-        NSMutableArray<UIAction *> *values = [NSMutableArray array];
-        if (!s || (s->type != RECOMP_SETTING_INT && s->type != RECOMP_SETTING_ENUM))
-            continue;
-        for (int v = s->type == RECOMP_SETTING_INT ? s->min : 0; s->type == RECOMP_SETTING_INT ? v <= s->max : s->choices[v] != NULL; v++) {
-            UIAction *a = [UIAction actionWithTitle:value_name(s, v) image:nil identifier:nil handler:^(UIAction *x) {
-                recomp_settings_set("display", key, v);
-                pc_settings_save();
-                [me showPhone];
-            }];
-            a.state = v == s->stored ? UIMenuElementStateOn : UIMenuElementStateOff;
-            [values addObject:a];
-        }
-        UIMenu *m = [UIMenu menuWithTitle:T(@(k_choices[i].thai), @(k_choices[i].english)) children:values];
-        m.subtitle = value_name(s, s->stored);
-        [all addObject:m];
-    }
-    return [UIMenu menuWithTitle:T(@"ตั้งค่าเพิ่มเติมได้ในเกม แตะปุ่มเฟือง", @"More settings are in the game: tap the gear") children:all];
+    settings_panel(self.view, ^{ [me showPhone]; }, nil, nil);
 }
 
 - (UIMenu *)filesMenu
@@ -921,16 +892,27 @@ static int progress(uint64_t done, uint64_t total, void *user)
 
 /* ── Start-up ──────────────────────────────────────────────────────────── */
 
-/* Each run leaves a log and its .err; the newest ten files are kept. */
+/* Only the two files made by write_logs stay where the player sees them. Up to build 13 the runs' own logs were
+ * there too. */
 static void prune_logs(void)
 {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *dir = [documents() stringByAppendingPathComponent:@"logs"];
+    NSString *seen = [documents() stringByAppendingPathComponent:@"logs"], *dir = run_logs();
     NSPredicate *runs = [NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'run-'"];
-    NSArray<NSString *> *names = [[[fm contentsOfDirectoryAtPath:dir error:nil] filteredArrayUsingPredicate:runs]
-                                  sortedArrayUsingSelector:@selector(compare:)];
-    for (NSUInteger i = 0; i + 10 < names.count; i++)
-        [fm removeItemAtPath:[dir stringByAppendingPathComponent:names[i]] error:nil];
+    NSMutableSet<NSString *> *kept = [NSMutableSet set];
+
+    [fm createDirectoryAtPath:seen withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    for (NSString *n in [[fm contentsOfDirectoryAtPath:seen error:nil] filteredArrayUsingPredicate:runs])
+        [fm moveItemAtPath:[seen stringByAppendingPathComponent:n] toPath:[dir stringByAppendingPathComponent:n] error:nil];
+    for (NSString *n in [[[fm contentsOfDirectoryAtPath:dir error:nil] filteredArrayUsingPredicate:runs]
+                         sortedArrayUsingSelector:@selector(compare:)].reverseObjectEnumerator) {
+        NSString *run = [n hasSuffix:@".err"] ? n.stringByDeletingPathExtension : n;
+        if (kept.count < 2)
+            [kept addObject:run];
+        if (![kept containsObject:run])
+            [fm removeItemAtPath:[dir stringByAppendingPathComponent:n] error:nil];
+    }
 }
 
 static UIWindow *s_window;
@@ -944,6 +926,7 @@ void ios_setup_run(void)
         [NSFileManager.defaultManager createDirectoryAtPath:docs withIntermediateDirectories:YES attributes:nil error:nil];
         chdir(docs.fileSystemRepresentation);
         setenv("DEFJAM_DATA", docs.fileSystemRepresentation, 1);
+        setenv("DEFJAM_RUN_LOGS", run_logs().fileSystemRepresentation, 1);
         prune_logs();
         write_logs();           /* for a player who looks in the Files app */
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)

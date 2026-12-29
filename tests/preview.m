@@ -16,10 +16,17 @@
 /* The settings the launcher offers, as src/hooks/pc_settings_catalog.c lists them. */
 static const char *const k_aspect[] = { "4:3", "stretch", "widescreen (auto)", "16:9", NULL };
 static const char *const k_msaa[] = { "off", "2x", "4x", "8x", NULL };
+static const char *const k_aniso[] = { "off", "2x", "4x", "8x", "16x", NULL };
+static const char *const k_sizes[] = { "normal", "large", "extra large", NULL };
 static RecompSetting s_table[] = {
     { "display", "aspect", RECOMP_SETTING_ENUM, 2, 0, 0, k_aspect },
     { "display", "render_scale", RECOMP_SETTING_INT, 2, 1, 4 },
     { "display", "msaa", RECOMP_SETTING_ENUM, 0, 0, 0, k_msaa },
+    { "display", "anisotropy", RECOMP_SETTING_ENUM, 0, 0, 0, k_aniso },
+    { "display", "brightness", RECOMP_SETTING_INT, 100, 50, 200 },
+    { "display", "vignette", RECOMP_SETTING_BOOL, 1 },
+    { "display", "scratches", RECOMP_SETTING_BOOL, 1 },
+    { "language", "subtitle_size", RECOMP_SETTING_ENUM, 0, 0, 0, k_sizes },
     { "textures", "enabled", RECOMP_SETTING_BOOL },
     { "textures", "packs", RECOMP_SETTING_STRING, .def_text = "faithful-hd" },
     { "textures", "cache_mb", RECOMP_SETTING_INT, 2048, 32, 4096 },
@@ -58,9 +65,45 @@ void ios_bridge_pad(const TouchReport *r)
 {
     [self performSelector:@selector(go:) withObject:scene afterDelay:0];
 }
+static UIView *view_named(UIView *in, NSString *name)
+{
+    if ([in.accessibilityIdentifier isEqualToString:name])
+        return in;
+    for (UIView *v in in.subviews) {
+        UIView *found = view_named(v, name);
+        if (found) return found;
+    }
+    return nil;
+}
+/* What the gear does: fingers choose the full picture and leave, and the panel comes up again to be looked at. */
+- (void)trySettings:(UIView *)root
+{
+    int fit[2], full[2];
+
+    recomp_settings_set("display", "aspect", 2);
+    ios_picture_size(&fit[0], &fit[1]);
+    ios_settings_open();
+    UISegmentedControl *c = (UISegmentedControl *)view_named(root, @"display.aspect");
+    c.selectedSegmentIndex = 1;
+    [c sendActionsForControlEvents:UIControlEventValueChanged];
+    ios_picture_size(&full[0], &full[1]);
+    NSLog(@"PICTURE fits in %d x %d, full %d x %d", fit[0], fit[1], full[0], full[1]);
+    [(UIControl *)view_named(root, @"settings-done") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    ios_settings_open();
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"end"])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            UIView *v = view_named(root, @"display.scratches");
+            while (v && ![v isKindOfClass:UIScrollView.class]) v = v.superview;
+            UIScrollView *s = (UIScrollView *)v;
+            s.contentOffset = CGPointMake(0, s.contentSize.height - s.bounds.size.height);
+        });
+}
 - (void)go:(UIWindowScene *)scene
 {
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"pad"]) {
+    NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+    NSString *ini = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject
+                     stringByAppendingPathComponent:@"settings.ini"];
+    if ([args containsObject:@"pad"] || [args containsObject:@"settings"]) {
         self.window = [[UIWindow alloc] initWithWindowScene:scene];
         Root *root = [Root new];
         CAGradientLayer *g = [CAGradientLayer layer];
@@ -69,7 +112,10 @@ void ios_bridge_pad(const TouchReport *r)
         [root.view.layer addSublayer:g];
         self.window.rootViewController = root;
         [self.window makeKeyAndVisible];
+        pc_settings_open(ini.fileSystemRepresentation);
         ios_touch_attach((__bridge void *)self.window);
+        if ([args containsObject:@"settings"])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self trySettings:root.view]; });
         return;
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"arrange"]) {
@@ -128,6 +174,11 @@ void ios_bridge_pad(const TouchReport *r)
             [mods installFile:[NSURL fileURLWithPath:zip]];
         return;
     }
+    if ([args containsObject:@"launcher-settings"])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                [(UIControl *)view_named(w, @"settings") sendActionsForControlEvents:UIControlEventTouchUpInside];
+        });
     if ([NSProcessInfo.processInfo.arguments containsObject:@"pick"])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             /* What the Files app does with the disc the player picks. */

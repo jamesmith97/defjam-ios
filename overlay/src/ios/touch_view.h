@@ -21,6 +21,12 @@ extern NSString *const kTouchPlaces;
 - (void)drag:(CGPoint)p;
 - (void)drop;
 - (void)resetPlaces;
+- (void)reloadPlaces;                                   /* they were moved on another pad */
+@end
+
+/* The page that moves and sizes the controls (ios_setup.m). */
+@interface DJPadPage : UIViewController
+@property (nonatomic, copy) void (^onDone)(void);
 @end
 
 #endif
