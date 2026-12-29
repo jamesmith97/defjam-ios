@@ -76,6 +76,21 @@ python3 "$here/tests/make_iso.py" "$docs/other.iso" other 3
 start -AppleLanguages '(en)'; shot launcher-other-disc 5
 if [ -e "$docs/game.partial" ] || [ -e "$docs/game" ]; then echo "the refused disc left files behind"; failed=1; fi
 rm "$docs/other.iso"
+# The picked copy of a disc is unpacked and then gone.
+cp "$work/game.iso" "$docs/picked.img"
+start pick -AppleLanguages '(th)'; shot launcher-picked 8
+n=$(find "$docs/game" -type f | wc -l | tr -d ' ')
+[ "$n" = 118 ] && [ ! -e "$docs/picked.img" ] && [ -z "$(find "$docs/../tmp" -name picked.iso)" ] \
+  || { echo "the picked disc: $n files, not 118, or its copy is still there"; find "$docs/../tmp"; failed=1; }
+rm -rf "$docs/game"
+cat > "$work/iso.m" <<'E'
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+int main(void) { UTType *t = [UTType typeWithFilenameExtension:@"iso"];
+    printf("iso is %s: item %d, data %d\n", t.identifier.UTF8String, [t conformsToType:UTTypeItem], [t conformsToType:UTTypeData]);
+    return ![t conformsToType:UTTypeItem]; }
+E
+xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc "$work/iso.m" -framework Foundation -framework UniformTypeIdentifiers -o "$work/iso" \
+  && xcrun simctl spawn "$dev" "$work/iso" || failed=1
 cp "$work/game.iso" "$docs/"
 start -AppleLanguages '(th)'; shot launcher-unpacked 6
 n=$(find "$docs/game" -type f | wc -l | tr -d ' ')

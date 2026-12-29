@@ -12,4 +12,9 @@
 /* Put the Thai language pack that comes with the app in the mods folder, and switch it on the first time. */
 void mods_add_thai(void);
 
+/* A file from the Files app comes as a copy in the app's temporary folder: delete it once used, and at
+   the start all that a stopped run left. A file anywhere else is the player's own and stays. */
+void remove_picked_copy(NSURL *file);
+void remove_picked_copies(void);
+
 #endif

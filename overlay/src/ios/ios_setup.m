@@ -312,6 +312,7 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    remove_picked_copies();
     mods_add_thai();
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.view.backgroundColor = [UIColor colorWithRed:.02 green:.015 blue:.01 alpha:1];
@@ -509,7 +510,7 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
             detail:T(@"default.xbe ไม่ใช่รุ่น USA หรือยังคัดลอกไม่เสร็จ", @"default.xbe is not the USA version, or is still being copied")];
     else
         [self show:DJMissing title:T(@"ยังไม่มีไฟล์เกม", @"No game files yet")
-            detail:T(@"เลือกไฟล์ ISO ของแผ่น Xbox รุ่น USA ใช้พื้นที่ราว 3 GB", @"Choose the ISO of your USA Xbox disc (about 3 GB)")];
+            detail:T(@"เลือกไฟล์ ISO แผ่น Xbox รุ่น USA (ใช้ราว 3 GB) หรือวางไว้ในโฟลเดอร์ Def Jam ในแอปไฟล์", @"Choose the ISO of your USA Xbox disc (about 3 GB), or put it in the Def Jam folder in Files")];
 }
 
 - (void)becameActive
@@ -616,12 +617,22 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     [self presentViewController:s animated:YES completion:nil];
 }
 
+/* As a copy: an app signed by a sideloading tool is often refused files outside its own folder. On the
+   phone's own storage iOS makes the copy at once and it takes no more space. */
 - (void)pick
 {
     UIDocumentPickerViewController *p =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeData ] asCopy:NO];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeItem ] asCopy:YES];
     p.delegate = self;
     [self presentViewController:p animated:YES completion:nil];
+    if (_state == DJMissing)        /* seen once the picker closes, until the copy arrives */
+        _detail.text = T(@"กำลังรับไฟล์จากแอปไฟล์…", @"Getting the file from the Files app…");
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)p
+{
+    if (_state == DJMissing)
+        [self check];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)p didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
@@ -670,6 +681,8 @@ static int progress(uint64_t done, uint64_t total, void *user)
             [url stopAccessingSecurityScopedResource];
         if (error)
             problem = error.localizedDescription;
+        if (!own)
+            remove_picked_copy(url);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (problem) {
                 [self show:DJMissing title:T(@"แตกไฟล์เกมไม่สำเร็จ", @"The game was not unpacked") detail:problem];

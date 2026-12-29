@@ -87,6 +87,20 @@ void ios_bridge_pad(const TouchReport *r)
             [mods installFile:[NSURL fileURLWithPath:zip]];
         return;
     }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"pick"])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            /* What the Files app does with the disc the player picks. */
+            NSFileManager *fm = NSFileManager.defaultManager;
+            NSString *from = [NSTemporaryDirectory() stringByAppendingPathComponent:@"test-Inbox"];
+            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSURL *copy = [NSURL fileURLWithPath:[from stringByAppendingPathComponent:@"picked.iso"]];
+            UIDocumentPickerViewController *none = nil;
+            [fm createDirectoryAtPath:from withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm moveItemAtPath:[docs stringByAppendingPathComponent:@"picked.img"] toPath:copy.path error:nil];
+            for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                if ([w.rootViewController conformsToProtocol:@protocol(UIDocumentPickerDelegate)])
+                    [(id<UIDocumentPickerDelegate>)w.rootViewController documentPicker:none didPickDocumentsAtURLs:@[ copy ]];
+        });
     ios_setup_run();
     NSLog(@"SETUP finished");
 }

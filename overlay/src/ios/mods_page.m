@@ -112,6 +112,21 @@ static void switch_pack(NSString *name, BOOL on)
     pc_settings_save();
 }
 
+void remove_picked_copy(NSURL *file)
+{
+    NSString *tmp = NSTemporaryDirectory().stringByResolvingSymlinksInPath;
+    if ([file.path.stringByResolvingSymlinksInPath hasPrefix:[tmp stringByAppendingString:@"/"]])
+        [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+}
+
+void remove_picked_copies(void)
+{
+    NSURL *tmp = [NSURL fileURLWithPath:NSTemporaryDirectory()];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:tmp.path error:nil])
+        if ([name hasSuffix:@"-Inbox"])
+            [NSFileManager.defaultManager removeItemAtURL:[tmp URLByAppendingPathComponent:name] error:nil];
+}
+
 void mods_add_thai(void)
 {
     static NSString *const name = @"thai-defjam", *const key = @"thaiPackBuild";
@@ -566,7 +581,7 @@ static NSString *in_mb(unsigned long long bytes)
 - (void)pick
 {
     UIDocumentPickerViewController *p =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:NO];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:YES];
     p.delegate = self;
     [self presentViewController:p animated:YES completion:nil];
 }
@@ -614,6 +629,8 @@ static int unpacked(uint64_t done, uint64_t total, void *user)
             [zip stopAccessingSecurityScopedResource];
         if (m)
             [NSFileManager.defaultManager removeItemAtURL:zip error:nil];
+        else
+            remove_picked_copy(zip);
         [NSFileManager.defaultManager removeItemAtPath:partial_folder() error:nil];
         if (error)
             problem = error.localizedDescription;
