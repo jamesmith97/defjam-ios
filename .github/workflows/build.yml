@@ -66,8 +66,11 @@ jobs:
             || { echo "::error::The translation failed; its log is in the private release"; exit 1; }
       - name: Build
         env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
+          REPORT_URL=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$RELEASE_REPO/contents/disc/report-url.txt?ref=disc" 2> /dev/null | tr -d '[:space:]') \
+            && [[ $REPORT_URL =~ ^https://[a-z0-9./-]+$ ]] && { echo "::add-mask::$REPORT_URL"; export REPORT_URL; } || unset REPORT_URL
           bash build/app.sh "$RUNNER_TEMP/src" "$RUNNER_TEMP/deps" "$RUNNER_TEMP/DefJam.ipa" >> "$RUNNER_TEMP/build.log" 2>&1 \
             || { echo "::error::The build failed; its log is in the private release"; exit 1; }
       - name: Send the app and log to the private release

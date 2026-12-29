@@ -18,6 +18,7 @@ void ios_setup_run(void);
 void ios_setup_dismiss(void);
 
 /* touch_view.m, all on the first thread. */
+void ios_game_ended(void);                      /* by itself, not by a crash (report_sheet.m) */
 void ios_touch_attach(void *ui_window);         /* the UIWindow the game is drawn in */
 void ios_touch_overlay_open(int open);          /* the settings screen is up: hide the pad */
 int  ios_touch_take_settings_tap(void);         /* 1 once per tap on the settings button */

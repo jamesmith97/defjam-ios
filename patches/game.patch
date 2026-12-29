@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c0c1bec..3cfd197 100644
+index c0c1bec..8cf5d46 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -93,7 +93,7 @@ endif()
@@ -20,7 +20,7 @@ index c0c1bec..3cfd197 100644
 +            # The setup screen and the touch pad (src/ios), and the files of the app bundle.
 +            enable_language(OBJC)
 +            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m src/ios/support_sheet.m
-+                src/ios/mods_page.m)
++                src/ios/mods_page.m src/ios/report_sheet.m)
 +            set_source_files_properties(${IOS_UIKIT_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 +            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png" "ios/bundle/*.jpg")
 +            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -39,7 +39,7 @@ index c0c1bec..3cfd197 100644
 +            # SDL finds the Vulkan entry point in the program itself, where MoltenVK is linked in;
 +            # nothing else refers to it, so the linker is told to bring it and to export it.
 +            target_link_libraries(${PROJECT_NAME} PRIVATE "-framework UIKit" "-framework Foundation"
-+                "-framework GameController" "-framework UniformTypeIdentifiers" "-framework Metal"
++                "-framework GameController" "-framework UniformTypeIdentifiers" "-framework PhotosUI" "-framework Metal"
 +                "-framework QuartzCore" "-framework IOSurface" "-framework CoreGraphics" c++ z)
 +            target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,_vkGetInstanceProcAddr -Wl,-export_dynamic)
 +            target_include_directories(${PROJECT_NAME} PRIVATE ${XBOXRECOMP_DIR}/src/input)
@@ -511,7 +511,7 @@ index 5825d60..c8cd6ec 100644
      pthread_join(th, NULL);
      SDL_Quit();
 diff --git a/src/main.c b/src/main.c
-index 7f2176c..e5fd0a1 100644
+index 7f2176c..86add9c 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -59,6 +59,13 @@
@@ -528,7 +528,7 @@ index 7f2176c..e5fd0a1 100644
  
  /* xboxrecomp runtime headers */
  #include <xbox/xboxrecomp.h>
-@@ -971,6 +978,19 @@ int main(int argc, char **argv)
+@@ -971,6 +978,20 @@ int main(int argc, char **argv)
  #else
      s_process_start = pc_startup_now();
      pc_settings_set_args(argc, argv);
@@ -540,6 +540,7 @@ index 7f2176c..e5fd0a1 100644
 +         * and makes the app's Documents folder current. */
 +        ios_setup_run();
 +        result = host_posix_run(host_main);
++        ios_game_ended();
 +        fflush(stdout);
 +        fflush(stderr);
 +        _Exit(result);          /* returning would leave UIKit running with nothing to show */

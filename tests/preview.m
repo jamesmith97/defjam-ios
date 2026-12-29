@@ -8,6 +8,7 @@
 #include "ios/ios_bridge.h"
 #include "recomp_settings.h"
 #import "ios/mods_page.h"
+#import "ios/report_sheet.h"
 #import "ios/support_sheet.h"
 #include "ios/touch_layout.h"
 #import "ios/touch_view.h"
@@ -96,6 +97,12 @@ void ios_bridge_pad(const TouchReport *r)
                         writeToFile:[docs stringByAppendingPathComponent:@"arrange.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
                 }
         });
+        return;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"report"]) {
+        self.window = [[UIWindow alloc] initWithWindowScene:scene];
+        self.window.rootViewController = [[DJReport alloc] initWithLogs:@[] crashed:NO];
+        [self.window makeKeyAndVisible];
         return;
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"support"]) {

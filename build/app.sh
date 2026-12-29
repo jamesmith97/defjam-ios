@@ -22,6 +22,8 @@ cp -R "$py/app/." "$work/Payload/DefJam.app/"
 cp -R "$here/langpack/pack" "$work/Payload/DefJam.app/thai-defjam"
 strip -S -x "$work/Payload/DefJam.app/DefJam"     # exported names stay: the crash report uses them
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER:-1}" "$work/Payload/DefJam.app/Info.plist"
+# Where the launcher's bug reports go; without it the button shares the logs instead.
+[ -z "${REPORT_URL:-}" ] || /usr/libexec/PlistBuddy -c "Add :DJReportURL string $REPORT_URL" "$work/Payload/DefJam.app/Info.plist"
 rm -f "$ipa"
 mkdir -p "$(dirname "$ipa")"; out=$(cd "$(dirname "$ipa")" && pwd)/$(basename "$ipa")
 (cd "$work" && zip -qry -9 "$out" Payload)

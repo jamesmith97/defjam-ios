@@ -20,6 +20,7 @@
 #include "ios_bridge.h"
 #import "launcher_ui.h"
 #import "mods_page.h"
+#import "report_sheet.h"
 #include "recomp_settings.h"
 #import "support_sheet.h"
 #import "touch_view.h"
@@ -732,10 +733,22 @@ static CAGradientLayer *shade(CGPoint from, CGPoint to, NSArray<NSNumber *> *alp
     [self presentViewController:p animated:YES completion:nil];
 }
 
-/* The logs of the last two runs, to wherever the player sends them. */
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if (report_take_crash() && report_server())
+        [self presentViewController:[[DJReport alloc] initWithLogs:write_logs() crashed:YES] animated:YES completion:nil];
+}
+
+/* To the developer; in an app built without the server's address, the logs of the last two runs to
+ * wherever the player sends them. */
 - (void)shareLog:(UIButton *)from
 {
     NSArray<NSURL *> *items = write_logs();
+    if (report_server()) {
+        [self presentViewController:[[DJReport alloc] initWithLogs:items crashed:NO] animated:YES completion:nil];
+        return;
+    }
     if (!items.count) {
         UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"ยังไม่มี log", @"No log yet")
             message:T(@"เปิดเกมก่อนหนึ่งครั้ง แล้วกลับมาส่ง log ที่นี่", @"Start the game once, then come back to send its log.")
@@ -948,6 +961,7 @@ void ios_setup_dismiss(void)
     UIWindow *window = s_window;
 
     keep_log_written();
+    report_game_running(YES);
     s_window = nil;
     if (!window)
         return;

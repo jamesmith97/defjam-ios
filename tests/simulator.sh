@@ -43,8 +43,8 @@ xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_set
 xcrun --sdk iphonesimulator clang -target "$target" -c -Wall -DDEFJAM_VERSION='"1.4.0"' -I"$work/py/Python.framework/Headers" -I"$src/src" \
   "$src/src/ios/ios_python.c" -o "$work/python.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet,mods_page}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
-  -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
+  -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers -framework PhotosUI \
   -F"$work/py" -framework Python -Wl,-rpath,@executable_path/Frameworks \
   -framework QuartzCore -framework CoreGraphics -lz -o "$app/Preview" || exit 1
 codesign -s - "$app"/Frameworks/*.framework 2> /dev/null; codesign -s - "$app"
@@ -56,6 +56,7 @@ shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null
 start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
 start support; shot support 6
+start report -AppleLanguages '(th)'; shot report 4
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
 start arrange -AppleLanguages '(th)'; shot pad-arrange 5
 [ "$(cat "$docs/arrange.txt")" = ok ] || { echo "moving a button:"; cat "$docs/arrange.txt"; failed=1; }
