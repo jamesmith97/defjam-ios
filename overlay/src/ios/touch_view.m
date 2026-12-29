@@ -143,7 +143,7 @@ static DJTouchView *s_view;
 
 /* ── Moving the controls ── */
 
-- (void)select:(int)id_
+- (void)choose:(int)id_
 {
     if (_selected >= 0) {
         _control[_selected].layer.borderWidth = 1.5;
@@ -181,7 +181,7 @@ static DJTouchView *s_view;
     if (id_ < 0)
         return NO;
     _hold = CGPointMake(_pad.control[id_].x - p.x, _pad.control[id_].y - p.y);
-    [self select:id_];
+    [self choose:id_];
     return YES;
 }
 
@@ -210,7 +210,7 @@ static DJTouchView *s_view;
 {
     [_places removeAllObjects];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kTouchPlaces];
-    [self select:-1];
+    [self choose:-1];
     [self setNeedsLayout];
 }
 
