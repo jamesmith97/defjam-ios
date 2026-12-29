@@ -277,9 +277,11 @@ static DJTouchView *s_view;
 - (void)checkPads
 {
     BOOL any = NO;
+#if !TARGET_OS_SIMULATOR        /* which always says that it has one */
     for (GCController *c in GCController.controllers)
         if (c.extendedGamepad)
             any = YES;
+#endif
     if (any != self.padConnected) {
         self.padConnected = any;
         [self refresh];

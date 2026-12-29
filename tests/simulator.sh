@@ -57,7 +57,7 @@ shot() { sleep "$2"; xcrun simctl io "$dev" screenshot "$out/$1.png" > /dev/null
 start -AppleLanguages '(th)'; shot launcher-no-game 8
 start pad; shot pad 4
 start support; shot support 6
-start report -AppleLanguages '(th)'; shot report 4
+start report -AppleLanguages '(th)'; shot report 8
 if [ -n "${REPORT_URL:-}" ]; then start report send -AppleLanguages '(th)'; shot report-sent 12; fi
 docs=$(xcrun simctl get_app_container "$dev" $id data)/Documents
 start arrange -AppleLanguages '(th)'; shot pad-arrange 5
