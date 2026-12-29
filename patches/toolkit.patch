@@ -170,6 +170,52 @@ index 7a43e86..e2fe71a 100644
  /* The window reports its input here, from the window's own thread. `code` is a
   * Windows virtual-key code, including VK_LBUTTON and friends for the mouse. */
  void xbox_HostInputKey(int code, int down);
+diff --git a/src/kernel/kernel_path.c b/src/kernel/kernel_path.c
+index 8a4f21e..0f84df7 100644
+--- a/src/kernel/kernel_path.c
++++ b/src/kernel/kernel_path.c
+@@ -817,6 +817,14 @@ static void mkdir_p(const char* path)
+         xbox_log(XBOX_LOG_WARN, XBOX_LOG_PATH, "mkdir %s: %s", tmp, strerror(errno));
+ }
+ 
++/* Where the partition images go: beside the saves, or RECOMP_DISK_DIR, which must exist. They show their full size
++ * although they hold almost nothing, so a host whose player sees the save folder can keep them elsewhere. */
++static const char *disk_dir(void)
++{
++    const char *dir = getenv("RECOMP_DISK_DIR");
++    return dir && *dir ? dir : s_save_dir;
++}
++
+ /* The raw disk and partition devices as image files; see the Windows half
+  * for the table and why a directory cannot answer for them. */
+ #define XBOX_PART_TABLE_OFFSET 0x800
+@@ -920,7 +928,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+         /* The dashboard's first-run copy of the disc's UDATA (Def Jam fork). */
+         posix_first_run_udata();
+ 
+-        snprintf(path, sizeof(path), "%s/Partition0.img", s_save_dir);
++        snprintf(path, sizeof(path), "%s/Partition0.img", disk_dir());
+         fd = open(path, O_WRONLY | O_CREAT, 0644);
+         if (fd >= 0) {
+             xbox_build_partition_table(sector);
+@@ -940,7 +948,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
+          * partitions cost nothing until something writes to them. An image
+          * that is already there keeps its contents; only the size is set. */
+         for (int part = 1; part <= 5; part++) {
+-            snprintf(path, sizeof(path), "%s/Partition%d.img", s_save_dir, part);
++            snprintf(path, sizeof(path), "%s/Partition%d.img", disk_dir(), part);
+             fd = open(path, O_WRONLY | O_CREAT, 0644);
+             if (fd < 0)
+                 continue;
+@@ -1008,7 +1016,7 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
+         int digit = xbox_partition_device_digit(xbox_path);
+         if (digit) {
+             snprintf(host_path_buf, buf_size, "%s/Partition%c.img",
+-                     s_save_dir, digit);
++                     disk_dir(), digit);
+             fprintf(stderr, "  [PATH] %s -> partition image\n", xbox_path);
+             fflush(stderr);
+             return TRUE;
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
 index d57645a..c28b0ee 100644
 --- a/src/kernel/xbox_memory_layout.c

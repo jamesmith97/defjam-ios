@@ -115,7 +115,10 @@ n=$(find "$docs/game" -type f | wc -l | tr -d ' ')
 rm "$docs/game.iso"
 mkdir -p "$docs/logs"
 for t in 1 2 3; do echo "out $t" > "$docs/logs/run-20270101-00000$t.log"; echo "err $t" > "$docs/logs/run-20270101-00000$t.log.err"; done
+mkdir -p "$docs/save/UserData"; mkfile -n 700m "$docs/save/Partition3.img"
 start -AppleLanguages '(th)'; shot launcher-ready 5
+[ ! -e "$docs/save/Partition3.img" ] && [ "$(du -k "$docs/../Library/disk-images/Partition3.img" | cut -f1)" -lt 1000 ] \
+  || { echo "the disk image was not moved, or takes room"; ls -las "$docs/save" "$docs/../Library/disk-images"; failed=1; }
 grep -q 'out 3' "$docs/logs/DefJam-log-1-latest.txt" && grep -q 'err 3' "$docs/logs/DefJam-log-1-latest.txt" \
   && grep -q 'err 2' "$docs/logs/DefJam-log-2-previous.txt" || { echo "the two logs are wrong"; ls "$docs/logs"; failed=1; }
 [ "$(ls "$docs/logs" | wc -l | tr -d ' ')" = 2 ] && [ "$(ls "$docs/../Library/run-logs" | wc -l | tr -d ' ')" = 4 ] \

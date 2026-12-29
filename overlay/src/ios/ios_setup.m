@@ -915,6 +915,24 @@ static void prune_logs(void)
     }
 }
 
+/* The images that stand for the console's hard disk: 5 GB to look at, but holes that take almost no room. Up to
+ * build 15 they were among the saves, where they looked like lost space and could go into a backup. */
+static void hide_disk_images(void)
+{
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject
+                     stringByAppendingPathComponent:@"disk-images"];
+    NSString *save = [documents() stringByAppendingPathComponent:@"save"];
+
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    keep_out_of_backup(dir);
+    for (int i = 0; i <= 5; i++) {
+        NSString *name = [NSString stringWithFormat:@"Partition%d.img", i];
+        [fm moveItemAtPath:[save stringByAppendingPathComponent:name] toPath:[dir stringByAppendingPathComponent:name] error:nil];
+    }
+    setenv("RECOMP_DISK_DIR", dir.fileSystemRepresentation, 1);
+}
+
 static UIWindow *s_window;
 
 void ios_setup_run(void)
@@ -928,6 +946,7 @@ void ios_setup_run(void)
         setenv("DEFJAM_DATA", docs.fileSystemRepresentation, 1);
         setenv("DEFJAM_RUN_LOGS", run_logs().fileSystemRepresentation, 1);
         prune_logs();
+        hide_disk_images();
         write_logs();           /* for a player who looks in the Files app */
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
             if ([s isKindOfClass:UIWindowScene.class])
