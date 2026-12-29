@@ -44,7 +44,7 @@ xcrun --sdk iphonesimulator clang -target "$target" -c -I"$set" "$set/recomp_set
 xcrun --sdk iphonesimulator clang -target "$target" -c -Wall -DDEFJAM_VERSION='"1.4.0"' -I"$work/py/Python.framework/Headers" -I"$src/src" \
   "$src/src/ios/ios_python.c" -o "$work/python.o" || exit 1
 xcrun --sdk iphonesimulator clang -target "$target" -fobjc-arc -Wall -Werror=objc-method-access -DDEFJAM_XBE_SHA256="\"$hash\"" -I"$src/src" -I"$set" \
-  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,settings_sheet,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
+  "$here/tests/preview.m" "$src"/src/ios/{ios_setup,touch_view,settings_sheet,performance_hud,support_sheet,mods_page,report_sheet}.m "$src"/src/ios/{touch_layout,xiso,pack_zip}.c "$work/python.o" "$work/settings.o" \
   -framework UIKit -framework Foundation -framework GameController -framework UniformTypeIdentifiers -framework PhotosUI \
   -F"$work/py" -framework Python -Wl,-rpath,@executable_path/Frameworks \
   -framework QuartzCore -framework CoreGraphics -lz -o "$app/Preview" || exit 1

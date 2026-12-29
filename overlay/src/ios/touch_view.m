@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 
 #include "ios_bridge.h"
+#import "performance_hud.h"
 #import "settings_sheet.h"
 #import "touch_view.h"
 
@@ -16,6 +17,7 @@ NSString *const kTouchPlaces = @"touch.places";
 static int s_settings_tap;
 static DJTouchView *s_view;
 static __weak UIView *s_panel;
+static DJPerformanceHUD *s_stats;
 
 @implementation DJTouchView {
     TouchPad _pad;
@@ -111,6 +113,26 @@ static __weak UIView *s_panel;
         }
     }
     [self changed];
+    if (self == s_view)
+        [self placeStats];
+}
+
+/* In the corner, or beside LT's usual place while the pad is shown. */
+- (void)placeStats
+{
+    CGSize s = [DJPerformanceHUD size];
+    CGFloat x = MAX(self.safeAreaInsets.left, 8);
+    TouchPad usual;
+
+    if (!self.padConnected) {
+        double size = [NSUserDefaults.standardUserDefaults doubleForKey:kTouchSize];
+        touch_clear(&usual);
+        touch_layout(&usual, self.bounds.size.width, self.bounds.size.height, self.safeAreaInsets.left,
+                     self.safeAreaInsets.right, self.safeAreaInsets.bottom, size > 0 ? size : 1);
+        x = usual.control[TOUCH_LT].x + usual.control[TOUCH_LT].rx;
+    }
+    s_stats.frame = CGRectMake(x + 8, MAX(self.safeAreaInsets.top, 8), s.width, s.height);
+    s_stats.hidden = [NSUserDefaults.standardUserDefaults boolForKey:kHideStats];
 }
 
 - (BOOL)padHidden { return self.overlayOpen || self.padConnected; }
@@ -293,6 +315,7 @@ static __weak UIView *s_panel;
     if (any != self.padConnected) {
         self.padConnected = any;
         [self refresh];
+        [self setNeedsLayout];
     }
 }
 
@@ -310,6 +333,9 @@ void ios_touch_attach(void *ui_window)
     s_view = [[DJTouchView alloc] initWithFrame:root.bounds];
     s_view.overlayOpen = open;
     [s_view refresh];
+    if (!s_stats)
+        s_stats = [DJPerformanceHUD new];
+    [root addSubview:s_stats];              /* under the buttons */
     [root addSubview:s_view];
     if (s_panel)
         [root bringSubviewToFront:s_panel];
@@ -341,7 +367,10 @@ void ios_settings_open(void)
         return;
     }
     ios_touch_overlay_open(1);
-    s_panel = settings_panel(root, ^{ ios_touch_overlay_open(0); }, ^{
+    s_panel = settings_panel(root, ^{
+        ios_touch_overlay_open(0);
+        [s_view setNeedsLayout];            /* the performance panel may have been turned on or off */
+    }, ^{
         DJPadPage *p = [DJPadPage new];
         p.modalPresentationStyle = UIModalPresentationOverFullScreen;       /* the game's view stays */
         p.onDone = ^{ [s_view reloadPlaces]; };

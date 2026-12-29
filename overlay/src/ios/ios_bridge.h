@@ -25,6 +25,9 @@ int  ios_touch_take_settings_tap(void);         /* 1 once each time the game's o
 void ios_settings_open(void);                   /* what the gear does */
 void ios_picture_size(int *w, int *h);          /* the shape of the picture the player chose */
 
+/* performance_hud.m: a frame reached the screen; from any thread. */
+void ios_frame_shown(void);
+
 /* ios_bridge.c: what the fingers press, to the input layer. */
 void ios_bridge_pad(const TouchReport *report);
 

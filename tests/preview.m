@@ -114,6 +114,7 @@ static UIView *view_named(UIView *in, NSString *name)
         [self.window makeKeyAndVisible];
         pc_settings_open(ini.fileSystemRepresentation);
         ios_touch_attach((__bridge void *)self.window);
+        [NSTimer scheduledTimerWithTimeInterval:1 / 60.0 repeats:YES block:^(NSTimer *t) { ios_frame_shown(); }];
         if ([args containsObject:@"settings"])
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self trySettings:root.view]; });
         return;

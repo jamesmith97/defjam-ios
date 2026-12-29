@@ -4,6 +4,7 @@
  */
 #import "settings_sheet.h"
 #import "launcher_ui.h"
+#import "performance_hud.h"
 
 #include "ios_bridge.h"
 #include "recomp_settings.h"
@@ -95,6 +96,32 @@ static UIControl *control_for(const Row *r, const RecompSetting *s)
     return c;
 }
 
+static UIView *in_row(UIView *words, UIControl *c)
+{
+    [c setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [c setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ words, c ]];
+    row.spacing = 12;
+    row.alignment = UIStackViewAlignmentCenter;
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
+    return row;
+}
+
+/* The app's own, not one of the game's settings. */
+static UIView *stats_row(void)
+{
+    UISwitch *c = [UISwitch new];
+    NSString *name = T(@"แถบประสิทธิภาพ (FPS)", @"Performance panel (FPS)");
+
+    c.on = ![NSUserDefaults.standardUserDefaults boolForKey:kHideStats];
+    c.onTintColor = gold();
+    c.accessibilityLabel = name;
+    [c addAction:[UIAction actionWithHandler:^(UIAction *a) {
+        [NSUserDefaults.standardUserDefaults setBool:!((UISwitch *)a.sender).isOn forKey:kHideStats];
+    }] forControlEvents:UIControlEventValueChanged];
+    return in_row(text(name, 17, UIFontWeightSemibold, UIColor.whiteColor), c);
+}
+
 static UIView *setting_row(const Row *r, const RecompSetting *s, BOOL in_game)
 {
     UIStackView *words = [[UIStackView alloc] initWithArrangedSubviews:@[
@@ -109,13 +136,7 @@ static UIView *setting_row(const Row *r, const RecompSetting *s, BOOL in_game)
         [words addArrangedSubview:text(T(@"↻ มีผลเมื่อเปิดเกมใหม่", @"↻ From the next start"), 12, UIFontWeightRegular, UIColor.systemOrangeColor)];
     c.accessibilityLabel = T(@(r->thai), @(r->english));
     c.accessibilityIdentifier = [NSString stringWithFormat:@"%s.%s", r->section, r->key];
-    [c setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [c setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ words, c ]];
-    row.spacing = 12;
-    row.alignment = UIStackViewAlignmentCenter;
-    [row.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
-    return row;
+    return in_row(words, c);
 }
 
 static UIButton *wide_button(NSString *title, NSString *icon, void (^tapped)(void))
@@ -137,6 +158,7 @@ static void fill(UIStackView *rows, BOOL in_game)
         if (s)
             [rows insertArrangedSubview:setting_row(&k_rows[i], s, in_game) atIndex:rows.arrangedSubviews.count];
     }
+    [rows addArrangedSubview:stats_row()];
 }
 
 UIView *settings_panel(UIView *parent, void (^closed)(void), void (^arrange)(void), void (^more)(void))

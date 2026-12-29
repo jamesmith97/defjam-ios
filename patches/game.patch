@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index c0c1bec..17b2204 100644
+index c0c1bec..ef1b2a4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -93,7 +93,7 @@ endif()
@@ -11,7 +11,7 @@ index c0c1bec..17b2204 100644
          option(DEFJAM_BUILD_APP "Build the game-free app (src/app)" OFF)
      else()
          option(DEFJAM_BUILD_APP "Build the game-free app (src/app)" ON)
-@@ -174,7 +174,17 @@ if(DEFJAM_BUILD_GAME)
+@@ -174,7 +174,18 @@ if(DEFJAM_BUILD_GAME)
          # in pc_ui.cpp; pc_launcher.cpp is the Direct3D 11 one.
          list(FILTER HOOK_SOURCES EXCLUDE REGEX "/(watchpoint\\.c|pc_launcher\\.cpp)$")
          set(HOST_SOURCES src/host_posix.c src/host_posix_keys.c)
@@ -20,7 +20,8 @@ index c0c1bec..17b2204 100644
 +            # The setup screen and the touch pad (src/ios), and the files of the app bundle.
 +            enable_language(OBJC)
 +            set(IOS_UIKIT_SOURCES src/ios/ios_setup.m src/ios/touch_view.m src/ios/support_sheet.m
-+                src/ios/mods_page.m src/ios/report_sheet.m src/ios/settings_sheet.m)
++                src/ios/mods_page.m src/ios/report_sheet.m src/ios/settings_sheet.m
++                src/ios/performance_hud.m)
 +            set_source_files_properties(${IOS_UIKIT_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 +            file(GLOB IOS_BUNDLE_FILES CONFIGURE_DEPENDS "ios/bundle/*.png" "ios/bundle/*.jpg")
 +            set_source_files_properties(${IOS_BUNDLE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -30,7 +31,7 @@ index c0c1bec..17b2204 100644
              enable_language(OBJC)
              list(APPEND HOST_SOURCES src/host_macos.m)
          endif()
-@@ -215,7 +225,24 @@ if(DEFJAM_BUILD_GAME)
+@@ -215,7 +226,24 @@ if(DEFJAM_BUILD_GAME)
          defjam_app_icon(${PROJECT_NAME})
          target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp recomp_settings defjam_imgui
                                SDL3::SDL3 Vulkan::Vulkan ${CMAKE_DL_LIBS} m)
@@ -56,7 +57,7 @@ index c0c1bec..17b2204 100644
              # Shift held at start-up (src/host_posix.c) is read from the window server.
              target_link_libraries(${PROJECT_NAME} PRIVATE "-framework ApplicationServices" "-framework AppKit")
              # SDL opens the Vulkan loader by name, and macOS's search does not
-@@ -244,7 +271,7 @@ if(DEFJAM_BUILD_GAME)
+@@ -244,7 +272,7 @@ if(DEFJAM_BUILD_GAME)
      endif()
      # Keep the version out of compile commands for sources that do not read it.
      set_property(SOURCE src/hooks/pc_debug.c src/hooks/pc_launcher_home.cpp src/hooks/pc_mods.cpp
@@ -80,6 +81,30 @@ index 9632a9e..9c34bcf 100644
                'Invalid language target')
          check('|'.join(parts).casefold() not in targets, 'Language target listed twice')
          targets.add('|'.join(parts).casefold())
+diff --git a/src/hooks/d3d11_translator.c b/src/hooks/d3d11_translator.c
+index a273168..5ffc149 100644
+--- a/src/hooks/d3d11_translator.c
++++ b/src/hooks/d3d11_translator.c
+@@ -29,6 +29,9 @@
+  * executor. Without it nothing here runs and the software path is unchanged.
+  */
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include "host.h"
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -715,6 +718,9 @@ void d3d11_translator_frame_end(void)
+         { extern void input_latency_present(int before); input_latency_present(1); }
+         HRESULT presented = dev->lpVtbl->Present(dev, NULL, NULL, NULL, NULL);
+         { extern void input_latency_present(int before); input_latency_present(0); }
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++        { extern void ios_frame_shown(void); if (SUCCEEDED(presented)) ios_frame_shown(); }
++#endif
+         static int first_present;
+         if (!first_present && SUCCEEDED(presented)) {
+             first_present = 1;
 diff --git a/src/hooks/pc_input.c b/src/hooks/pc_input.c
 index fd81962..e3ff88a 100644
 --- a/src/hooks/pc_input.c
