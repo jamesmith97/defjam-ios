@@ -643,3 +643,30 @@ index 1e09445..8fca5c7 100644
      if (a <= WS_DESIGN_ASPECT)
          a = 0.0f;
      g_aspect = a;
+diff --git a/src/recomp_manual.c b/src/recomp_manual.c
+index a4c51ae..19716ee 100644
+--- a/src/recomp_manual.c
++++ b/src/recomp_manual.c
+@@ -925,6 +925,22 @@ void sub_00077740(void)
+     if (photo_mode_frame()) { g_esp += 4; return; }
+     sub_00077740_gen();
+ }
++/* A language pack's letters in the fight fonts' byte routines: src/patches/pack_text.c. */
++extern int defjam_pack_text(uint32_t text, uint32_t arguments, uint32_t returns_to, void (*twin)(void));
++extern void sub_001DCBC8(void);
++extern void sub_001DD027(void);
++extern void sub_001DC9A6_gen(void);
++void sub_001DC9A6(void)
++{
++    if (!defjam_pack_text(3, 5, 0x001DC94Cu, sub_001DCBC8))
++        sub_001DC9A6_gen();
++}
++extern void sub_001DCDF0_gen(void);
++void sub_001DCDF0(void)
++{
++    if (!defjam_pack_text(1, 6, MEM32(g_esp), sub_001DD027))
++        sub_001DCDF0_gen();
++}
+ /* DirectSound's AC'97 bus-master channel reset (the PCM and S/PDIF outputs; the
+  * channel table at 0x27C4C8 holds 0x10 and 0x70). It writes RR, bit 1, to the
+  * channel's control byte (0xFEC0011B or 0xFEC0017B), reads the byte back ONCE and
